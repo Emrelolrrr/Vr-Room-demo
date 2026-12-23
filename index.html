@@ -1,511 +1,675 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="nl">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Ultra VR Study Room - S24 Edition</title>
-    <style>
-        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', system-ui, sans-serif; color: white; }
-        canvas { display: block; }
-        
-        #ui-layer {
-            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-            display: flex; flex-direction: column; justify-content: center; align-items: center;
-            background: radial-gradient(circle, rgba(20,20,30,0.95) 0%, rgba(0,0,0,0.98) 100%);
-            z-index: 10; transition: opacity 0.8s ease;
-        }
-        
-        h1 { font-size: 28px; margin-bottom: 10px; font-weight: 300; letter-spacing: 4px; text-transform: uppercase; }
-        .subtitle { font-size: 14px; color: #888; margin-bottom: 40px; }
-        
-        button {
-            padding: 18px 50px; font-size: 16px; font-weight: 600; letter-spacing: 2px;
-            background: linear-gradient(135deg, #ff416c, #ff4b2b);
-            color: white; border: none; border-radius: 50px; cursor: pointer;
-            box-shadow: 0 10px 30px rgba(255, 65, 108, 0.4);
-            transition: all 0.3s; text-transform: uppercase;
-        }
-        button:active { transform: scale(0.95); }
-        
-        .hidden { opacity: 0; pointer-events: none; }
-        .status { margin-top: 20px; font-size: 12px; color: #666; text-align: center; padding: 0 20px; }
-        
-        /* Debug overlay - shows sensor data */
-        #debug {
-            position: absolute; top: 10px; left: 10px;
-            background: rgba(0,0,0,0.7); padding: 8px 12px;
-            font-size: 11px; color: #0f0; font-family: monospace;
-            z-index: 100; border-radius: 4px; display: none;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>VR Horror Study</title>
+<style>
+    body { margin:0; overflow:hidden; background:#000; font-family:'Georgia', serif; color:#e8d5b0; }
+    canvas { display:block; }
+    #ui-layer {
+        position:absolute; top:0; left:0; width:100%; height:100%;
+        display:flex; flex-direction:column; justify-content:center; align-items:center;
+        background:radial-gradient(circle, rgba(30,5,5,0.95) 0%, rgba(0,0,0,0.99) 100%);
+        z-index:20; transition:opacity 1s ease;
+    }
+    h1 { font-size:26px; letter-spacing:6px; text-transform:uppercase; color:#c9a04e;
+         text-shadow:0 0 20px rgba(180,40,20,0.8); margin-bottom:8px; font-weight:400; }
+    .sub { font-size:13px; color:#8a6a4a; margin-bottom:40px; font-style:italic; }
+    button {
+        padding:18px 55px; font-size:15px; letter-spacing:3px; font-family:Georgia,serif;
+        background:linear-gradient(135deg,#5a1410,#8a2418); color:#f0d8a8;
+        border:1px solid #c9a04e; border-radius:4px; cursor:pointer;
+        box-shadow:0 0 30px rgba(140,30,15,0.5); text-transform:uppercase;
+    }
+    button:active { transform:scale(0.96); }
+    .hidden { opacity:0; pointer-events:none; }
+    .status { margin-top:25px; font-size:12px; color:#665544; text-align:center; padding:0 30px; line-height:1.6; }
+    #vignette {
+        position:absolute; top:0; left:0; width:100%; height:100%; z-index:5; pointer-events:none;
+        background:radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.9) 100%);
+    }
+    #flicker {
+        position:absolute; top:0; left:0; width:100%; height:100%; z-index:6; pointer-events:none;
+        background:rgba(120,20,10,0); transition:background 0.1s;
+    }
+</style>
 </head>
 <body>
+<div id="vignette"></div>
+<div id="flicker"></div>
+<div id="ui-layer">
+    <h1>The Study</h1>
+    <div class="sub">— een kamer die luistert —</div>
+    <button id="start-btn">Enter VR</button>
+    <div class="status" id="status-text">Zet je volume aan.⁮<br>3x snel tikken = terug</div>
+</div>
 
-    <div id="ui-layer">
-        <h1>VR Study</h1>
-        <div class="subtitle">Optimized for Galaxy S24 • 120Hz Target</div>
-        <button id="start-btn">ENTER VR</button>
-        <div class="status" id="status-text">Tap to initialize sensors</div>
-    </div>
-    
-    <div id="debug">Debug: Initializing...</div>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
 
-    <script type="importmap">
-        {
-            "imports": {
-                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+<script type="module">
+import * as THREE from 'three';
+
+const CONFIG = { eyeSeparation: 0.064, fov: 72 };
+let scene, renderer, isVRActive = false;
+let leftCamera, rightCamera, headPivot;
+let deviceOrientation = { alpha:0, beta:0, gamma:0 }, screenAngle = 0;
+let AC = null, masterGain = null;
+
+// ================= TEXTURE FABRIEK (alles met code getekend) =================
+function canvasTex(w, h, fn, repeat) {
+    const c = document.createElement('canvas'); c.width=w; c.height=h;
+    fn(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (repeat) t.repeat.set(repeat[0], repeat[1]);
+    t.anisotropy = 8;
+    return t;
+}
+
+// Rode damast muur met gouden motieven + vuil
+function damastTex() {
+    return canvasTex(1024, 1024, (ctx,w,h) => {
+        ctx.fillStyle = '#5e1512'; ctx.fillRect(0,0,w,h);
+        for (let y=0; y<h; y+=64) for (let x=0; x<w; x+=64) {
+            const ox = (y/64)%2 ? 32 : 0;
+            ctx.save(); ctx.translate(x+ox+32, y+32);
+            ctx.strokeStyle = 'rgba(201,160,78,0.28)'; ctx.lineWidth = 2;
+            // bloemmotief
+            for (let a=0; a<4; a++) {
+                ctx.rotate(Math.PI/2);
+                ctx.beginPath();
+                ctx.moveTo(0,0); ctx.quadraticCurveTo(10,-14,0,-26); ctx.quadraticCurveTo(-10,-14,0,0);
+                ctx.stroke();
             }
-        }
-    </script>
-
-    <script type="module">
-        import * as THREE from 'three';
-
-        const CONFIG = { eyeSeparation: 0.064, fov: 75 };
-        let scene, renderer, isVRActive = false;
-        let leftCamera, rightCamera, headPivot;
-        let deviceOrientation = { alpha: 0, beta: 0, gamma: 0 };
-        let screenOrientation = 0;
-        let compassHeading = 0;
-
-        // Debug helper
-        const debugEl = document.getElementById('debug');
-        function debug(msg) {
-            console.log(msg);
-            debugEl.style.display = 'block';
-            debugEl.innerText = msg;
-        }
-
-        // --- HIGH-FIDELITY TEXTURE GENERATORS (same as before) ---
-        
-        function createHighResWoodTexture() {
-            const canvas = document.createElement('canvas');
-            canvas.width = 1024; canvas.height = 1024;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#3d2314';
-            ctx.fillRect(0, 0, 1024, 1024);
-            for(let i=0; i<8; i++) {
-                let y = i * 128;
-                ctx.fillStyle = `hsl(15, 40%, ${10 + Math.random() * 5}%)`;
-                ctx.fillRect(0, y, 1024, 126);
-                for(let j=0; j<50; j++) {
-                    ctx.strokeStyle = `rgba(0,0,0,${Math.random() * 0.15})`;
-                    ctx.lineWidth = Math.random() * 2;
-                    ctx.beginPath();
-                    ctx.moveTo(0, y + Math.random() * 128);
-                    ctx.bezierCurveTo(256, y + Math.random() * 128, 768, y + Math.random() * 128, 1024, y + Math.random() * 128);
-                    ctx.stroke();
-                }
-                ctx.fillStyle = '#1a0f09';
-                ctx.fillRect(0, y + 126, 1024, 2);
-            }
-            const tex = new THREE.CanvasTexture(canvas);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            tex.anisotropy = 16;
-            return tex;
-        }
-
-        function createPlasterWallTexture() {
-            const canvas = document.createElement('canvas');
-            canvas.width = 1024; canvas.height = 1024;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#e8e4d9';
-            ctx.fillRect(0, 0, 1024, 1024);
-            for(let i=0; i<20000; i++) {
-                let val = Math.random() * 30;
-                ctx.fillStyle = `rgba(${100+val}, ${95+val}, ${85+val}, 0.05)`;
-                ctx.fillRect(Math.random()*1024, Math.random()*1024, Math.random()*3+1, Math.random()*3+1);
-            }
-            const tex = new THREE.CanvasTexture(canvas);
-            tex.wrapS = THREE.RepeatWrapping;
-            tex.wrapT = THREE.RepeatWrapping;
-            return tex;
-        }
-
-        function createBookTexture(title, color) {
-            const canvas = document.createElement('canvas');
-            canvas.width = 128; canvas.height = 512;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = color;
-            ctx.fillRect(0,0,128,512);
-            ctx.fillStyle = '#d4af37';
-            ctx.fillRect(20, 40, 88, 4);
-            ctx.fillRect(20, 468, 88, 4);
-            ctx.fillStyle = '#d4af37';
-            ctx.font = 'bold 20px serif';
-            ctx.textAlign = 'center';
-            ctx.save();
-            ctx.translate(64, 256);
-            ctx.rotate(-Math.PI / 2);
-            ctx.fillText(title, 0, 0);
+            ctx.beginPath(); ctx.arc(0,0,4,0,Math.PI*2);
+            ctx.fillStyle='rgba(201,160,78,0.35)'; ctx.fill();
             ctx.restore();
-            return new THREE.CanvasTexture(canvas);
         }
-
-        // --- CUSTOM GYROSCOPE HANDLER (No broken imports!) ---
-        
-        function setupGyroscope() {
-            return new Promise((resolve, reject) => {
-                // iOS 13+ requires permission
-                if (typeof DeviceOrientationEvent !== 'undefined' && 
-                    typeof DeviceOrientationEvent.requestPermission === 'function') {
-                    DeviceOrientationEvent.requestPermission()
-                        .then(state => {
-                            if (state === 'granted') {
-                                attachListeners();
-                                resolve(true);
-                            } else {
-                                reject(new Error('iOS permission denied'));
-                            }
-                        })
-                        .catch(reject);
-                } else {
-                    // Android / Desktop - just attach
-                    attachListeners();
-                    resolve(true);
-                }
-                
-                function attachListeners() {
-                    window.addEventListener('deviceorientation', (event) => {
-                        deviceOrientation.alpha = event.alpha || 0;
-                        deviceOrientation.beta = event.beta || 0;
-                        deviceOrientation.gamma = event.gamma || 0;
-                        debug(`Gyro: α=${deviceOrientation.alpha.toFixed(1)} β=${deviceOrientation.beta.toFixed(1)} γ=${deviceOrientation.gamma.toFixed(1)}`);
-                    }, true);
-                    
-                    window.addEventListener('orientationchange', () => {
-                        screenOrientation = window.orientation || 0;
-                    });
-                    
-                    // Fallback: if no data after 2 seconds, warn
-                    setTimeout(() => {
-                        if (deviceOrientation.alpha === 0 && deviceOrientation.beta === 0 && deviceOrientation.gamma === 0) {
-                            debug('WARNING: No gyro data detected!');
-                        }
-                    }, 2000);
-                }
-            });
+        // ouderdomsvlekken
+        for (let i=0;i<400;i++){
+            ctx.fillStyle=`rgba(${Math.random()>0.5?0:90},${20+Math.random()*30},10,${Math.random()*0.12})`;
+            ctx.beginPath(); ctx.arc(Math.random()*w,Math.random()*h,Math.random()*40+5,0,Math.PI*2); ctx.fill();
         }
-
-        // Convert device orientation to camera rotation
-        const euler = new THREE.Euler();
-        const quaternion = new THREE.Quaternion();
-        const zee = new THREE.Vector3(0, 0, 1);
-        const q0 = new THREE.Quaternion();
-        const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
-
-        function updateCameraFromGyro() {
-            const alpha = THREE.MathUtils.degToRad(deviceOrientation.alpha || 0);
-            const beta = THREE.MathUtils.degToRad(deviceOrientation.beta || 0);
-            const gamma = THREE.MathUtils.degToRad(deviceOrientation.gamma || 0);
-            const orient = THREE.MathUtils.degToRad(screenOrientation || 0);
-
-            euler.set(beta, alpha, -gamma, 'YXZ');
-            quaternion.setFromEuler(euler);
-            quaternion.multiply(q1);
-            quaternion.multiply(q0.setFromAxisAngle(zee, -orient));
-            
-            headPivot.quaternion.copy(quaternion);
+    });
+}
+// Gouden barok-ornament strook (fries)
+function giltTex() {
+    return canvasTex(512, 256, (ctx,w,h) => {
+        ctx.fillStyle='#3a2410'; ctx.fillRect(0,0,w,h);
+        ctx.strokeStyle='#c9a04e'; ctx.lineWidth=5;
+        ctx.beginPath(); ctx.moveTo(0,20); ctx.lineTo(w,20); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0,h-20); ctx.lineTo(w,h-20); ctx.stroke();
+        for(let x=0;x<w;x+=64){
+            ctx.strokeStyle='rgba(220,180,90,0.9)'; ctx.lineWidth=3;
+            ctx.beginPath();
+            ctx.moveTo(x,h/2); ctx.bezierCurveTo(x+16,h/2-28,x+48,h/2-28,x+64,h/2);
+            ctx.bezierCurveTo(x+48,h/2+28,x+16,h/2+28,x,h/2);
+            ctx.stroke();
+            ctx.beginPath(); ctx.arc(x+32,h/2,5,0,Math.PI*2);
+            ctx.fillStyle='#e8c878'; ctx.fill();
         }
-
-        // --- SCENE INITIALIZATION ---
-
-        function init() {
-            debug('Initializing scene...');
-            scene = new THREE.Scene();
-            scene.background = new THREE.Color(0x0a0a0c);
-            scene.fog = new THREE.FogExp2(0x0a0a0c, 0.02);
-
-            headPivot = new THREE.Object3D();
-            headPivot.position.set(0, 1.6, 0); // Eye height
-            scene.add(headPivot);
-
-            const aspect = window.innerWidth / 2 / window.innerHeight;
-            leftCamera = new THREE.PerspectiveCamera(CONFIG.fov, aspect, 0.1, 100);
-            leftCamera.position.x = -CONFIG.eyeSeparation / 2;
-            headPivot.add(leftCamera);
-
-            rightCamera = new THREE.PerspectiveCamera(CONFIG.fov, aspect, 0.1, 100);
-            rightCamera.position.x = CONFIG.eyeSeparation / 2;
-            headPivot.add(rightCamera);
-
-            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.5));
-            renderer.shadowMap.enabled = true;
-            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-            renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            renderer.toneMappingExposure = 1.2;
-            renderer.outputColorSpace = THREE.SRGBColorSpace;
-            document.body.appendChild(renderer.domElement);
-
-            buildUltraRoom();
-            setupUltraLighting();
-
-            window.addEventListener('resize', onWindowResize);
-            debug('Scene ready. Tap ENTER VR.');
-            animate();
+    }, [6,1]);
+}
+// Donker mahoniehout
+function woodTex(base, light) {
+    return canvasTex(512,512,(ctx,w,h)=>{
+        ctx.fillStyle=base; ctx.fillRect(0,0,w,h);
+        for(let i=0;i<300;i++){
+            ctx.strokeStyle=`rgba(${light},${Math.random()*0.25+0.05})`;
+            ctx.lineWidth=Math.random()*2+0.5;
+            const y=Math.random()*h;
+            ctx.beginPath(); ctx.moveTo(0,y);
+            ctx.bezierCurveTo(w*0.3,y+Math.random()*20-10,w*0.7,y+Math.random()*20-10,w,y);
+            ctx.stroke();
         }
-
-        // --- ROOM BUILD (same beautiful room as before) ---
-        function buildUltraRoom() {
-            const woodTex = createHighResWoodTexture();
-            const wallTex = createPlasterWallTexture();
-
-            const floorMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.4, metalness: 0.1 });
-            woodTex.repeat.set(3, 3);
-            const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9 });
-            const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 1.0 });
-            const polishedWoodMat = new THREE.MeshPhysicalMaterial({ 
-                map: woodTex, roughness: 0.2, metalness: 0.0, clearcoat: 0.8, clearcoatRoughness: 0.1 
-            });
-
-            const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 5), floorMat);
-            floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-
-            const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(6, 5), ceilingMat);
-            ceiling.rotation.x = Math.PI / 2; ceiling.position.y = 3.5; scene.add(ceiling);
-
-            const backWall = new THREE.Mesh(new THREE.PlaneGeometry(6, 3.5), wallMat);
-            backWall.position.set(0, 1.75, -2.5); backWall.receiveShadow = true; scene.add(backWall);
-
-            const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(5, 3.5), wallMat);
-            leftWall.rotation.y = Math.PI / 2; leftWall.position.set(-3, 1.75, 0); leftWall.receiveShadow = true; scene.add(leftWall);
-
-            const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(5, 3.5), wallMat);
-            rightWall.rotation.y = -Math.PI / 2; rightWall.position.set(3, 1.75, 0); rightWall.receiveShadow = true; scene.add(rightWall);
-
-            // Desk
-            const deskGroup = new THREE.Group();
-            const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 1.0), polishedWoodMat);
-            deskTop.position.y = 0.76; deskTop.castShadow = true; deskTop.receiveShadow = true;
-            deskGroup.add(deskTop);
-
-            const legMat = new THREE.MeshStandardMaterial({ color: 0x2a170d, roughness: 0.5 });
-            const leftPanel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.9), legMat);
-            leftPanel.position.set(-1.05, 0.36, 0); leftPanel.castShadow = true; deskGroup.add(leftPanel);
-            const rightPanel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.9), legMat);
-            rightPanel.position.set(1.05, 0.36, 0); rightPanel.castShadow = true; deskGroup.add(rightPanel);
-            
-            const drawerMat = new THREE.MeshStandardMaterial({ color: 0x3d2314, roughness: 0.6 });
-            for(let i=0; i<3; i++) {
-                const drawer = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 0.02), drawerMat);
-                drawer.position.set(0.6, 0.15 + (i * 0.22), 0.46);
-                deskGroup.add(drawer);
-                const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.1), new THREE.MeshStandardMaterial({color: 0xd4af37, metalness: 0.8, roughness: 0.2}));
-                handle.rotation.z = Math.PI/2; handle.position.set(0.6, 0.15 + (i * 0.22), 0.48);
-                deskGroup.add(handle);
-            }
-            deskGroup.position.set(0, 0, -1.8);
-            scene.add(deskGroup);
-
-            // Thai Curry Easter Egg
-            const curryBookTex = createBookTexture("THAI CURRY", "#8B0000");
-            const curryBook = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.3), new THREE.MeshStandardMaterial({map: curryBookTex}));
-            curryBook.position.set(-0.5, 0.82, -1.7); curryBook.rotation.y = 0.2; curryBook.castShadow = true;
-            scene.add(curryBook);
-
-            // Leather Armchair
-            const chairGroup = new THREE.Group();
-            const leatherMat = new THREE.MeshPhysicalMaterial({ color: 0x4a2c20, roughness: 0.6, sheen: 0.5, sheenColor: new THREE.Color(0x8b5a40) });
-            const seat = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.15, 0.8), leatherMat);
-            seat.position.y = 0.45; seat.castShadow = true; chairGroup.add(seat);
-            const back = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.9, 0.15), leatherMat);
-            back.position.set(0, 0.9, -0.32); back.castShadow = true; chairGroup.add(back);
-            const armL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.8), leatherMat);
-            armL.position.set(-0.45, 0.6, 0); armL.castShadow = true; chairGroup.add(armL);
-            const armR = armL.clone(); armR.position.x = 0.45; chairGroup.add(armR);
-
-            const cLegGeo = new THREE.CylinderGeometry(0.03, 0.02, 0.4);
-            [[-0.3, 0.2, -0.3], [0.3, 0.2, -0.3], [-0.3, 0.2, 0.3], [0.3, 0.2, 0.3]].forEach(p => {
-                const l = new THREE.Mesh(cLegGeo, polishedWoodMat);
-                l.position.set(...p); l.castShadow = true; chairGroup.add(l);
-            });
-            chairGroup.position.set(0, 0, -0.6);
-            chairGroup.rotation.y = Math.PI;
-            scene.add(chairGroup);
-
-            // Bookshelf with La Pizzeria Easter Egg
-            const shelfGroup = new THREE.Group();
-            const shelfWood = new THREE.MeshStandardMaterial({ color: 0x2a170d, roughness: 0.7 });
-            const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.5, 0.4), shelfWood);
-            sideL.position.set(-0.8, 1.25, 0); sideL.castShadow = true; shelfGroup.add(sideL);
-            const sideR = sideL.clone(); sideR.position.x = 0.8; shelfGroup.add(sideR);
-            
-            const bookColors = ['#1a365d', '#2d3748', '#742a2a', '#22543d', '#4a235a'];
-            for(let i=0; i<5; i++) {
-                const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.04, 0.38), shelfWood);
-                shelf.position.y = 0.1 + (i * 0.55); shelf.receiveShadow = true; shelfGroup.add(shelf);
-                let xPos = -0.7;
-                while(xPos < 0.7) {
-                    let w = 0.05 + Math.random() * 0.05;
-                    let h = 0.3 + Math.random() * 0.15;
-                    let col = bookColors[Math.floor(Math.random() * bookColors.length)];
-                    if (i === 2 && xPos > 0.2 && xPos < 0.4) {
-                        const pizzaBoxTex = createBookTexture("LA PIZZERIA", "#ffffff");
-                        const pizzaBox = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.2), new THREE.MeshStandardMaterial({map: pizzaBoxTex}));
-                        pizzaBox.position.set(xPos, shelf.position.y + 0.06, 0);
-                        pizzaBox.castShadow = true;
-                        shelfGroup.add(pizzaBox);
-                        xPos += 0.25;
-                        continue;
-                    }
-                    const book = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.25), new THREE.MeshStandardMaterial({ color: col, roughness: 0.8 }));
-                    book.position.set(xPos, shelf.position.y + 0.02 + (h/2), 0);
-                    book.rotation.z = (Math.random() - 0.5) * 0.05;
-                    book.castShadow = true;
-                    shelfGroup.add(book);
-                    xPos += w + 0.01;
-                }
-            }
-            shelfGroup.position.set(-2.7, 0, -0.5);
-            shelfGroup.rotation.y = Math.PI / 2;
-            scene.add(shelfGroup);
-
-            // Desk Lamp
-            const lampGroup = new THREE.Group();
-            const metalMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.2 });
-            lampGroup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.03), metalMat));
-            const lampArm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.5), metalMat);
-            lampArm.position.y = 0.25; lampGroup.add(lampArm);
-            const shade = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.2, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0x222222, side: THREE.DoubleSide }));
-            shade.position.y = 0.5; shade.rotation.x = Math.PI; lampGroup.add(shade);
-            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshStandardMaterial({ color: 0xffddaa, emissive: 0xffddaa, emissiveIntensity: 2 }));
-            bulb.position.y = 0.45; lampGroup.add(bulb);
-            lampGroup.position.set(0.8, 0.8, -1.9);
-            scene.add(lampGroup);
-
-            // Rug
-            const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.8), new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 1.0 }));
-            rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.01, -1.2);
-            scene.add(rug);
+    });
+}
+// Perzisch tapijt
+function carpetTex() {
+    return canvasTex(1024,1024,(ctx,w,h)=>{
+        ctx.fillStyle='#6e1a14'; ctx.fillRect(0,0,w,h);
+        // rand
+        ctx.strokeStyle='#c9a04e'; ctx.lineWidth=14; ctx.strokeRect(40,40,w-80,h-80);
+        ctx.strokeStyle='#2a0d0a'; ctx.lineWidth=26; ctx.strokeRect(70,70,w-140,h-140);
+        for(let i=0;i<24;i++){ // rand-motieven
+            ctx.fillStyle='#d8b060';
+            const t=i/24*Math.PI*2;
+            ctx.beginPath(); ctx.arc(w/2+Math.cos(t)*440, h/2+Math.sin(t)*440, 10,0,Math.PI*2); ctx.fill();
         }
-
-        function setupUltraLighting() {
-            scene.add(new THREE.AmbientLight(0x404050, 0.5));
-            scene.add(new THREE.HemisphereLight(0xffeeb1, 0x080820, 0.6));
-
-            const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.5);
-            sunLight.position.set(4, 4, 2);
-            sunLight.target.position.set(0, 0, -1);
-            sunLight.castShadow = true;
-            sunLight.shadow.mapSize.width = 2048;
-            sunLight.shadow.mapSize.height = 2048;
-            sunLight.shadow.camera.near = 0.5;
-            sunLight.shadow.camera.far = 15;
-            sunLight.shadow.camera.left = -5;
-            sunLight.shadow.camera.right = 5;
-            sunLight.shadow.camera.top = 5;
-            sunLight.shadow.camera.bottom = -5;
-            sunLight.shadow.bias = -0.0005;
-            scene.add(sunLight);
-            scene.add(sunLight.target);
-
-            const spotLight = new THREE.SpotLight(0xffddaa, 15, 3, Math.PI / 4, 0.6, 1.5);
-            spotLight.position.set(0.8, 1.3, -1.9);
-            spotLight.target.position.set(0.8, 0.8, -1.9);
-            spotLight.castShadow = true;
-            spotLight.shadow.mapSize.set(1024, 1024);
-            scene.add(spotLight);
-            scene.add(spotLight.target);
-
-            const beamCanvas = document.createElement('canvas');
-            beamCanvas.width = 256; beamCanvas.height = 512;
-            const bCtx = beamCanvas.getContext('2d');
-            const grad = bCtx.createLinearGradient(0, 0, 0, 512);
-            grad.addColorStop(0, 'rgba(255, 240, 210, 0.15)');
-            grad.addColorStop(1, 'rgba(255, 240, 210, 0.0)');
-            bCtx.fillStyle = grad;
-            bCtx.fillRect(0, 0, 256, 512);
-            const beam = new THREE.Mesh(
-                new THREE.PlaneGeometry(2, 4), 
-                new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(beamCanvas), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
-            );
-            beam.position.set(2, 1.5, 0);
-            beam.rotation.y = -Math.PI / 3;
-            beam.rotation.z = -0.2;
-            scene.add(beam);
+        // medaillon
+        ctx.fillStyle='#3d0f0c';
+        ctx.beginPath(); ctx.ellipse(w/2,h/2,220,160,0,0,Math.PI*2); ctx.fill();
+        ctx.strokeStyle='#c9a04e'; ctx.lineWidth=6; ctx.stroke();
+        ctx.fillStyle='#8a2418';
+        ctx.beginPath(); ctx.ellipse(w/2,h/2,120,80,0,0,Math.PI*2); ctx.fill();
+        // slijtage
+        for(let i=0;i<8000;i++){
+            ctx.fillStyle=`rgba(0,0,0,${Math.random()*0.08})`;
+            ctx.fillRect(Math.random()*w,Math.random()*h,2,2);
         }
-
-        function onWindowResize() {
-            const w = window.innerWidth, h = window.innerHeight;
-            leftCamera.aspect = w / 2 / h; leftCamera.updateProjectionMatrix();
-            rightCamera.aspect = w / 2 / h; rightCamera.updateProjectionMatrix();
-            renderer.setSize(w, h);
+    });
+}
+// Pleister plafond
+function plasterTex(col) {
+    return canvasTex(512,512,(ctx,w,h)=>{
+        ctx.fillStyle=col; ctx.fillRect(0,0,w,h);
+        for(let i=0;i<6000;i++){
+            ctx.fillStyle=`rgba(0,0,0,${Math.random()*0.06})`;
+            ctx.fillRect(Math.random()*w,Math.random()*h,Math.random()*3,Math.random()*3);
         }
+    },[3,3]);
+}
 
-        function animate() {
-            requestAnimationFrame(animate);
-            if (isVRActive) {
-                updateCameraFromGyro();
-                const halfW = window.innerWidth / 2;
-                const fullH = window.innerHeight;
+// ================= AUDIO: RARE GELUIDEN 100% MET CODE =================
+function noiseBuffer(ctx, brown) {
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let last = 0;
+    for (let i=0;i<len;i++){
+        const w = Math.random()*2-1;
+        if (brown){ last=(last+0.02*w)/1.02; d[i]=last*3.5; } else d[i]=w;
+    }
+    return buf;
+}
+function startAudio() {
+    AC = new (window.AudioContext||window.webkitAudioContext)();
+    masterGain = AC.createGain(); masterGain.gain.value = 0.9; masterGain.connect(AC.destination);
 
-                renderer.setViewport(0, 0, halfW, fullH);
-                renderer.setScissor(0, 0, halfW, fullH);
-                renderer.setScissorTest(true);
-                renderer.render(scene, leftCamera);
+    // 1) Lage drone (twee ontstemde sine = griezelige zweving)
+    const d1=AC.createOscillator(), d2=AC.createOscillator(), dG=AC.createGain(), dF=AC.createBiquadFilter();
+    d1.frequency.value=47; d2.frequency.value=47.6;
+    d1.type=d2.type='sine'; dF.type='lowpass'; dF.frequency.value=180;
+    dG.gain.value=0.09;
+    d1.connect(dF); d2.connect(dF); dF.connect(dG); dG.connect(masterGain);
+    d1.start(); d2.start();
 
-                renderer.setViewport(halfW, 0, halfW, fullH);
-                renderer.setScissor(halfW, 0, halfW, fullH);
-                renderer.render(scene, rightCamera);
-            } else {
-                renderer.setScissorTest(false);
-                renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
-                renderer.render(scene, leftCamera);
-            }
+    // 2) Wind (bruine ruis + bandpass die ademt)
+    const wind=AC.createBufferSource(); wind.buffer=noiseBuffer(AC,true); wind.loop=true;
+    const wF=AC.createBiquadFilter(); wF.type='bandpass'; wF.frequency.value=350; wF.Q.value=0.6;
+    const wG=AC.createGain(); wG.gain.value=0.05;
+    const wLFO=AC.createOscillator(), wLFOG=AC.createGain();
+    wLFO.frequency.value=0.07; wLFOG.gain.value=220;
+    wLFO.connect(wLFOG); wLFOG.connect(wF.frequency); wLFO.start();
+    wind.connect(wF); wF.connect(wG); wG.connect(masterGain); wind.start();
+
+    // 3) Willekeurige krakende vloer
+    function creak(){
+        const o=AC.createOscillator(), g=AC.createGain(), f=AC.createBiquadFilter();
+        o.type='sawtooth'; f.type='bandpass'; f.frequency.value=600; f.Q.value=8;
+        const t=AC.currentTime;
+        o.frequency.setValueAtTime(120+Math.random()*80, t);
+        o.frequency.exponentialRampToValueAtTime(40, t+0.5);
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.12, t+0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, t+0.6);
+        o.connect(f); f.connect(g); g.connect(masterGain); o.start(t); o.stop(t+0.7);
+        setTimeout(creak, 5000+Math.random()*11000);
+    }
+    setTimeout(creak, 3000);
+
+    // 4) Verre bonken
+    function thud(){
+        const o=AC.createOscillator(), g=AC.createGain();
+        o.type='sine'; const t=AC.currentTime;
+        o.frequency.setValueAtTime(55, t); o.frequency.exponentialRampToValueAtTime(28, t+0.35);
+        g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.4);
+        o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+0.45);
+        setTimeout(thud, 9000+Math.random()*18000);
+    }
+    setTimeout(thud, 7000);
+
+    // 5) Gefluister
+    function whisper(){
+        const s=AC.createBufferSource(); s.buffer=noiseBuffer(AC,false); s.loop=true;
+        const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=2600; f.Q.value=6;
+        const g=AC.createGain(); g.gain.value=0;
+        const t=AC.currentTime, dur=1.5+Math.random()*2;
+        for(let i=0;i<6;i++){
+            g.gain.setValueAtTime(0, t+i*0.3);
+            g.gain.linearRampToValueAtTime(0.04+Math.random()*0.05, t+i*0.3+0.15);
         }
+        g.gain.linearRampToValueAtTime(0, t+dur);
+        s.connect(f); f.connect(g); g.connect(masterGain); s.start(t); s.stop(t+dur);
+        setTimeout(whisper, 8000+Math.random()*16000);
+    }
+    setTimeout(whisper, 10000);
 
-        // --- UI & PERMISSIONS (BULLETPROOF) ---
-        const startBtn = document.getElementById('start-btn');
-        const uiLayer = document.getElementById('ui-layer');
-        const statusText = document.getElementById('status-text');
-
-        startBtn.addEventListener('click', async () => {
-            debug('Button clicked!');
-            statusText.innerText = "Starting VR...";
-            
-            try {
-                // 1. Setup gyroscope
-                await setupGyroscope();
-                debug('Gyroscope active!');
-                
-                // 2. Activate VR mode
-                isVRActive = true;
-                
-                // 3. Hide UI
-                uiLayer.classList.add('hidden');
-                
-                // 4. Try fullscreen
-                try {
-                    if (document.documentElement.requestFullscreen) {
-                        await document.documentElement.requestFullscreen();
-                    }
-                } catch (e) {
-                    debug('Fullscreen blocked, continuing anyway...');
-                }
-                
-                // 5. Try landscape lock
-                try {
-                    if (screen.orientation && screen.orientation.lock) {
-                        await screen.orientation.lock('landscape');
-                    }
-                } catch (e) {
-                    debug('Orientation lock blocked, continuing anyway...');
-                }
-                
-                statusText.innerText = "VR Active! Put phone in headset.";
-                debug('VR Mode Active!');
-                
-            } catch (error) {
-                debug('ERROR: ' + error.message);
-                statusText.innerText = "Error: " + error.message;
-                statusText.style.color = "#ff4444";
-            }
+    // 6) Hartslag die opkomt en wegebt
+    function heartbeat(){
+        const t=AC.currentTime;
+        [0, 0.22].forEach((off,idx)=>{
+            const o=AC.createOscillator(), g=AC.createGain();
+            o.type='sine'; o.frequency.setValueAtTime(65, t+off);
+            g.gain.setValueAtTime(idx?0.1:0.18, t+off);
+            g.gain.exponentialRampToValueAtTime(0.001, t+off+0.18);
+            o.connect(g); g.connect(masterGain); o.start(t+off); o.stop(t+off+0.2);
         });
+        setTimeout(heartbeat, 1050);
+    }
+    setTimeout(heartbeat, 12000);
 
-        init();
-    </script>
+    // 7) Zeldzaam hoog schreeuwend snaar-geluid
+    function screech(){
+        const o=AC.createOscillator(), g=AC.createGain(), v=AC.createOscillator(), vg=AC.createGain();
+        o.type='sine'; o.frequency.value=1900+Math.random()*600;
+        v.frequency.value=18; vg.gain.value=60; v.connect(vg); vg.connect(o.frequency); v.start();
+        const t=AC.currentTime;
+        g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.02,t+0.8);
+        g.gain.linearRampToValueAtTime(0,t+2.2);
+        o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+2.3); v.stop(t+2.3);
+        setTimeout(screech, 25000+Math.random()*40000);
+    }
+    setTimeout(screech, 20000);
+}
+
+// ================= SCENE =================
+function init() {
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050202);
+    scene.fog = new THREE.FogExp2(0x0a0303, 0.055);
+
+    headPivot = new THREE.Object3D();
+    headPivot.position.set(0, 1.62, 1.6);
+    scene.add(headPivot);
+
+    const aspect = window.innerWidth/2/window.innerHeight;
+    leftCamera = new THREE.PerspectiveCamera(CONFIG.fov, aspect, 0.05, 60);
+    leftCamera.position.x = -CONFIG.eyeSeparation/2; headPivot.add(leftCamera);
+    rightCamera = new THREE.PerspectiveCamera(CONFIG.fov, aspect, 0.05, 60);
+    rightCamera.position.x = CONFIG.eyeSeparation/2; headPivot.add(rightCamera);
+
+    renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.5));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.85;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    document.body.appendChild(renderer.domElement);
+
+    buildRoom(); buildProps(); buildLights();
+    window.addEventListener('resize', onResize);
+    animate();
+}
+
+const W=8, D=6, H=4; // kamer maten
+
+function buildRoom() {
+    const wallMat = new THREE.MeshStandardMaterial({ map:damastTex(), bumpMap:damastTex(), bumpScale:0.02, roughness:0.85 });
+    const woodMat = new THREE.MeshStandardMaterial({ map:woodTex('#241209','120,70,30'), roughness:0.55, metalness:0.05 });
+    const giltMat = new THREE.MeshStandardMaterial({ map:giltTex(), roughness:0.4, metalness:0.5 });
+    const darkWood = new THREE.MeshStandardMaterial({ map:woodTex('#1c0d06','90,50,25'), roughness:0.6 });
+
+    // Vloer + plafond
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W,D), woodMat);
+    floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; scene.add(floor);
+
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W,D), new THREE.MeshStandardMaterial({ map:plasterTex('#2a1512'), roughness:1 }));
+    ceil.rotation.x=Math.PI/2; ceil.position.y=H; scene.add(ceil);
+
+    // Rood gloeiend plafondpaneel (zoals op je foto)
+    const glowPanel = new THREE.Mesh(new THREE.PlaneGeometry(2.2,1.4),
+        new THREE.MeshStandardMaterial({ color:0x8a1810, emissive:0xff2a10, emissiveIntensity:0.9, fog:false }));
+    glowPanel.rotation.x=Math.PI/2; glowPanel.position.set(0,H-0.01,0.4); scene.add(glowPanel);
+
+    // Muren
+    const mkWall=(w,h,pos,rotY)=>{
+        const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h), wallMat);
+        m.position.copy(pos); m.rotation.y=rotY; m.receiveShadow=true; scene.add(m); return m;
+    };
+    mkWall(W,H,new THREE.Vector3(0,H/2,-D/2),0);          // achter (bureau/deur)
+    mkWall(W,H,new THREE.Vector3(0,H/2,D/2),Math.PI);     // voor
+    mkWall(D,H,new THREE.Vector3(-W/2,H/2,0),Math.PI/2);  // links
+    mkWall(D,H,new THREE.Vector3(W/2,H/2,0),-Math.PI/2);  // rechts
+
+    // Gouden fries rondom bovenaan + lambrisering onderaan
+    const mkTrim=(w,pos,rotY)=>{
+        const t=new THREE.Mesh(new THREE.BoxGeometry(w,0.35,0.06), giltMat);
+        t.position.copy(pos); t.rotation.y=rotY; scene.add(t);
+        const b=new THREE.Mesh(new THREE.BoxGeometry(w,0.5,0.05), darkWood);
+        b.position.set(pos.x,0.25,pos.z); b.rotation.y=rotY; scene.add(b);
+    };
+    mkTrim(W,new THREE.Vector3(0,H-0.2,-D/2+0.03),0);
+    mkTrim(W,new THREE.Vector3(0,H-0.2,D/2-0.03),0);
+    mkTrim(D,new THREE.Vector3(-W/2+0.03,H-0.2,0),Math.PI/2);
+    mkTrim(D,new THREE.Vector3(W/2-0.03,H-0.2,0),Math.PI/2);
+
+    // Pilasters (zuilen) op de hoeken + bij de deur, zoals op de foto
+    const pilMat = new THREE.MeshStandardMaterial({ color:0x4a2018, roughness:0.5, metalness:0.15 });
+    const mkPil=(x,z)=>{
+        const p=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.2,H,12), pilMat);
+        p.position.set(x,H/2,z); p.castShadow=true; scene.add(p);
+        const cap=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.18,0.5), giltMat);
+        cap.position.set(x,H-0.15,z); scene.add(cap);
+        const base=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.2,0.5), giltMat);
+        base.position.set(x,0.1,z); scene.add(base);
+    };
+    mkPil(-W/2+0.3,-D/2+0.3); mkPil(W/2-0.3,-D/2+0.3);
+    mkPil(-W/2+0.3,D/2-0.3); mkPil(W/2-0.3,D/2-0.3);
+    mkPil(-1.2,-D/2+0.25); mkPil(1.2,-D/2+0.25);
+
+    // Tapijt
+    const rug=new THREE.Mesh(new THREE.PlaneGeometry(3.4,2.6),
+        new THREE.MeshStandardMaterial({ map:carpetTex(), roughness:1 }));
+    rug.rotation.x=-Math.PI/2; rug.position.set(0,0.015,-0.4); scene.add(rug);
+}
+
+function buildProps() {
+    const woodMat = new THREE.MeshStandardMaterial({ map:woodTex('#241209','120,70,30'), roughness:0.5, metalness:0.05 });
+    const redVelvet = new THREE.MeshPhysicalMaterial({ color:0x6e1414, roughness:0.9, sheen:1, sheenColor:new THREE.Color(0xa03030) });
+    const brass = new THREE.MeshStandardMaterial({ color:0xc9a04e, metalness:0.9, roughness:0.25 });
+
+    // ---- BUREAU met gouden ruiten (midden-achter) ----
+    const desk=new THREE.Group();
+    const top=new THREE.Mesh(new THREE.BoxGeometry(2.4,0.09,1.1), woodMat);
+    top.position.y=0.78; top.castShadow=true; top.receiveShadow=true; desk.add(top);
+    const body=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.62,0.9), woodMat);
+    body.position.set(0,0.44,0); body.castShadow=true; desk.add(body);
+    // gouden ruit-ornamenten op de voorkant
+    for(let i=-1;i<=1;i++){
+        const dia=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.16,0.02), brass);
+        dia.rotation.z=Math.PI/4; dia.position.set(i*0.6,0.44,0.46); desk.add(dia);
+    }
+    desk.position.set(0,0,-1.6); scene.add(desk);
+
+    // Bureaulamp (koper/groen, zoals foto)
+    const lampG=new THREE.Group();
+    lampG.add(new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.11,0.03), brass));
+    const arm=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.35), brass);
+    arm.position.y=0.18; lampG.add(arm);
+    const shade=new THREE.Mesh(new THREE.CylinderGeometry(0.14,0.16,0.09,16,1,true),
+        new THREE.MeshStandardMaterial({ color:0x1d4a3a, metalness:0.4, roughness:0.4, side:THREE.DoubleSide }));
+    shade.position.y=0.38; lampG.add(shade);
+    const bulb=new THREE.Mesh(new THREE.SphereGeometry(0.045),
+        new THREE.MeshStandardMaterial({ color:0xffe0a0, emissive:0xffc060, emissiveIntensity:3, fog:false }));
+    bulb.position.y=0.35; lampG.add(bulb);
+    lampG.position.set(0.7,0.83,-1.75); scene.add(lampG);
+
+    // Boeken + inkt op bureau
+    const bookCols=[0x4a1a12,0x1a2a4a,0x2a3a1a,0x4a3a1a];
+    for(let i=0;i<4;i++){
+        const b=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.05,0.38),
+            new THREE.MeshStandardMaterial({ color:bookCols[i], roughness:0.8 }));
+        b.position.set(-0.85+i*0.02,0.85+i*0.05,-1.55); b.rotation.y=0.15*i; b.castShadow=true; scene.add(b);
+    }
+
+    // ---- RODE STOEL bij bureau ----
+    const chair=new THREE.Group();
+    const seat=new THREE.Mesh(new THREE.BoxGeometry(0.55,0.12,0.55), redVelvet);
+    seat.position.y=0.5; seat.castShadow=true; chair.add(seat);
+    const backr=new THREE.Mesh(new THREE.BoxGeometry(0.55,0.95,0.12), redVelvet);
+    backr.position.set(0,0.98,-0.22); backr.castShadow=true; chair.add(backr);
+    const capT=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.06,0.16), brass);
+    capT.position.set(0,1.46,-0.22); chair.add(capT);
+    [[-0.22,-0.22],[0.22,-0.22],[-0.22,0.22],[0.22,0.22]].forEach(p=>{
+        const l=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.015,0.5), woodMat);
+        l.position.set(p[0],0.25,p[1]); chair.add(l);
+    });
+    chair.position.set(0.15,0,-0.55); chair.rotation.y=Math.PI+0.2; scene.add(chair);
+
+    // ---- RODE FAUTEUIL (linkerhoek, zoals foto) ----
+    const arm1=new THREE.Group();
+    const s1=new THREE.Mesh(new THREE.BoxGeometry(0.8,0.5,0.75), redVelvet); s1.position.y=0.3; s1.castShadow=true; arm1.add(s1);
+    const b1=new THREE.Mesh(new THREE.BoxGeometry(0.8,0.85,0.2), redVelvet); b1.position.set(0,0.85,-0.28); b1.castShadow=true; arm1.add(b1);
+    const a1=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.3,0.75), redVelvet); a1.position.set(-0.35,0.65,0); arm1.add(a1);
+    const a2=a1.clone(); a2.position.x=0.35; arm1.add(a2);
+    arm1.position.set(-2.6,0,1.2); arm1.rotation.y=Math.PI/2.4; scene.add(arm1);
+
+    // ---- LADENKAST (rechterwand, zoals foto) ----
+    const chest=new THREE.Group();
+    const frame=new THREE.Mesh(new THREE.BoxGeometry(1.1,2.6,0.5), woodMat);
+    frame.position.y=1.3; frame.castShadow=true; chest.add(frame);
+    for(let i=0;i<8;i++){
+        const dr=new THREE.Mesh(new THREE.BoxGeometry(0.95,0.26,0.04),
+            new THREE.MeshStandardMaterial({ map:woodTex('#1c0d06','140,80,30'), roughness:0.5 }));
+        dr.position.set(0,0.28+i*0.3,0.27); chest.add(dr);
+        const kn=new THREE.Mesh(new THREE.SphereGeometry(0.03), brass);
+        kn.position.set(0,0.28+i*0.3,0.3); chest.add(kn);
+    }
+    const crest=new THREE.Mesh(new THREE.BoxGeometry(1.25,0.25,0.55), giltMat);
+    crest.position.y=2.72; chest.add(crest);
+    chest.position.set(W/2-0.3,0,-0.6); chest.rotation.y=-Math.PI/2; scene.add(chest);
+
+    // ---- DEUR MET GLOEIEND GLAS (achterwand rechts, zoals foto) ----
+    const door=new THREE.Group();
+    const frameD=new THREE.Mesh(new THREE.BoxGeometry(1.5,2.6,0.12), woodMat);
+    frameD.position.y=1.3; door.add(frameD);
+    const glow=new THREE.Mesh(new THREE.PlaneGeometry(1.2,2.2),
+        new THREE.MeshStandardMaterial({ color:0x2a1408, emissive:0xff8030, emissiveIntensity:0.5, fog:false }));
+    glow.position.set(0,1.3,0.07); door.add(glow);
+    // ruitverdeling
+    for(let r=0;r<4;r++) for(let c=0;c<3;c++){
+        const bar1=new THREE.Mesh(new THREE.BoxGeometry(0.03,2.2,0.03), woodMat);
+        bar1.position.set(-0.6+c*0.6,1.3,0.08); door.add(bar1);
+        const bar2=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.03,0.03), woodMat);
+        bar2.position.set(0,0.35+r*0.55,0.08); door.add(bar2);
+    }
+    const ped=new THREE.Mesh(new THREE.BoxGeometry(1.8,0.3,0.14), giltMat);
+    ped.position.y=2.75; door.add(ped);
+    door.position.set(1.8,0,-D/2+0.1); scene.add(door);
+
+    // ---- KROONLUCHTER ----
+    const chand=new THREE.Group();
+    const ring=new THREE.Mesh(new THREE.TorusGeometry(0.35,0.03,8,24), brass);
+    ring.rotation.x=Math.PI/2; chand.add(ring);
+    const hub=new THREE.Mesh(new THREE.SphereGeometry(0.08), brass); chand.add(hub);
+    for(let i=0;i<6;i++){
+        const a=i/6*Math.PI*2;
+        const spoke=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.35), brass);
+        spoke.position.set(Math.cos(a)*0.17,0,Math.sin(a)*0.17);
+        spoke.rotation.z=Math.PI/2; spoke.rotation.y=-a; chand.add(spoke);
+        const candle=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.14),
+            new THREE.MeshStandardMaterial({ color:0xe8dcc0, roughness:0.9 }));
+        candle.position.set(Math.cos(a)*0.35,0.1,Math.sin(a)*0.35); chand.add(candle);
+        const flame=new THREE.Mesh(new THREE.SphereGeometry(0.025,8,8),
+            new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:4, fog:false }));
+        flame.position.set(Math.cos(a)*0.35,0.2,Math.sin(a)*0.35); flame.scale.y=1.6; chand.add(flame);
+    }
+    const chain=new THREE.Mesh(new THREE.CylinderGeometry(0.01,0.01,0.7), brass);
+    chain.position.y=0.35; chand.add(chain);
+    chand.position.set(0,H-0.75,-1.2); scene.add(chand);
+
+    // ---- WANDBEUGELS (sconces) met kaarsen ----
+    const mkSconce=(x,y,z,rotY)=>{
+        const g=new THREE.Group();
+        const plate=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.3,0.04), giltMat); g.add(plate);
+        const cup=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.03,0.06), brass);
+        cup.position.set(0,0.1,0.06); g.add(cup);
+        const cd=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.018,0.16),
+            new THREE.MeshStandardMaterial({ color:0xe8dcc0 }));
+        cd.position.set(0,0.2,0.06); g.add(cd);
+        const fl=new THREE.Mesh(new THREE.SphereGeometry(0.02,8,8),
+            new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:4, fog:false }));
+        fl.position.set(0,0.3,0.06); fl.scale.y=1.5; g.add(fl);
+        g.position.set(x,y,z); g.rotation.y=rotY; scene.add(g);
+    };
+    mkSconce(-W/2+0.06,2.2,0.8,Math.PI/2);
+    mkSconce(-W/2+0.06,2.2,-1.2,Math.PI/2);
+    mkSconce(0,2.4,-D/2+0.06,0);
+    mkSconce(-2.2,2.4,-D/2+0.06,0);
+
+    // ---- SPEGELS / LIJSTEN (linkerwand) ----
+    const mkFrame=(x,y,z,rotY,w,h)=>{
+        const f=new THREE.Group();
+        const border=new THREE.Mesh(new THREE.BoxGeometry(w+0.1,h+0.1,0.05), giltMat); f.add(border);
+        const inner=new THREE.Mesh(new THREE.PlaneGeometry(w,h),
+            new THREE.MeshStandardMaterial({ color:0x0a0505, metalness:0.6, roughness:0.15 }));
+        inner.position.z=0.03; f.add(inner);
+        f.position.set(x,y,z); f.rotation.y=rotY; scene.add(f);
+    };
+    mkFrame(-W/2+0.06,1.9,0.4,Math.PI/2,0.7,1.0);
+    mkFrame(-W/2+0.06,1.9,-1.6,Math.PI/2,0.7,1.0);
+    mkFrame(0,2.6,-D/2+0.06,0,0.9,0.7); // schilderij boven bureau
+
+    // ---- VLEERMUIZEN aan de muur ----
+    const mkBat=(x,y,z)=>{
+        const g=new THREE.Group();
+        const body=new THREE.Mesh(new THREE.SphereGeometry(0.05,6,6), new THREE.MeshStandardMaterial({ color:0x0a0a0a }));
+        body.scale.set(1,0.7,1.4); g.add(body);
+        const wingGeo=new THREE.BufferGeometry();
+        wingGeo.setAttribute('position', new THREE.Float32BufferAttribute([0,0,0, 0.18,0.05,-0.06, 0.15,0,0.08],3));
+        const wm=new THREE.MeshStandardMaterial({ color:0x0a0a0a, side:THREE.DoubleSide });
+        const wl=new THREE.Mesh(wingGeo,wm); wl.rotation.y=Math.PI; g.add(wl);
+        const wr=new THREE.Mesh(wingGeo,wm); g.add(wr);
+        g.position.set(x,y,z); g.rotation.x=Math.PI/2; scene.add(g);
+    };
+    mkBat(-W/2+0.08,3.1,-0.4,0); mkBat(0.6,H-0.35,-D/2+0.1,0); mkBat(W/2-0.08,3.3,1.0,0);
+
+    // ---- HOED + JAS op standaard (rechterhoek, zoals foto) ----
+    const stand=new THREE.Group();
+    const pole=new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.04,1.8), woodMat);
+    pole.position.y=0.9; stand.add(pole);
+    const coat=new THREE.Mesh(new THREE.ConeGeometry(0.3,0.9,10), new THREE.MeshStandardMaterial({ color:0x151015, roughness:1 }));
+    coat.position.y=1.15; stand.add(coat);
+    const hat=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.18,0.18,12), new THREE.MeshStandardMaterial({ color:0x100c0c, roughness:0.8 }));
+    hat.position.y=1.85; stand.add(hat);
+    const brim=new THREE.Mesh(new THREE.CylinderGeometry(0.28,0.28,0.02,16), new THREE.MeshStandardMaterial({ color:0x100c0c, roughness:0.8 }));
+    brim.position.y=1.77; stand.add(brim);
+    stand.position.set(W/2-0.6,0,1.6); scene.add(stand);
+
+    // ---- KLEINE KAST met kaars (linkerhoek) ----
+    const cab=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.8,0.5), woodMat);
+    cab.position.set(-W/2+0.55,0.4,-2.2); cab.castShadow=true; scene.add(cab);
+    const cabCandle=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.2),
+        new THREE.MeshStandardMaterial({ color:0xe8dcc0 }));
+    cabCandle.position.set(-W/2+0.55,0.9,-2.2); scene.add(cabCandle);
+    const cabFlame=new THREE.Mesh(new THREE.SphereGeometry(0.025,8,8),
+        new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:4, fog:false }));
+    cabFlame.position.set(-W/2+0.55,1.02,-2.2); cabFlame.scale.y=1.6; scene.add(cabFlame);
+}
+
+let flames=[];
+function buildLights() {
+    scene.add(new THREE.AmbientLight(0x2a0d08, 0.6));
+    scene.add(new THREE.HemisphereLight(0x3a1510, 0x050202, 0.4));
+
+    // Kroonluchter warm licht
+    const chLight=new THREE.PointLight(0xff9040, 14, 8, 1.8);
+    chLight.position.set(0,H-0.7,-1.2); scene.add(chLight);
+
+    // Rode gloed van plafondpaneel
+    const redGlow=new THREE.PointLight(0xff2010, 8, 6, 2);
+    redGlow.position.set(0,H-0.2,0.4); scene.add(redGlow);
+
+    // Bureaulamp spot (enige schaduw-lichtbron = goedkoop)
+    const deskSpot=new THREE.SpotLight(0xffb060, 20, 4, Math.PI/3.5, 0.5, 1.6);
+    deskSpot.position.set(0.7,1.2,-1.75);
+    deskSpot.target.position.set(0.4,0.8,-1.6);
+    deskSpot.castShadow=true;
+    deskSpot.shadow.mapSize.set(1024,1024);
+    scene.add(deskSpot); scene.add(deskSpot.target);
+
+    // Deur-gloed
+    const doorLight=new THREE.PointLight(0xff8030, 6, 5, 2);
+    doorLight.position.set(1.8,1.4,-D/2+0.4); scene.add(doorLight);
+
+    // Sconce lichten (2, goedkoop)
+    const s1=new THREE.PointLight(0xffa050, 4, 4, 2); s1.position.set(-W/2+0.3,2.4,0.8); scene.add(s1);
+    const s2=new THREE.PointLight(0xffa050, 4, 4, 2); s2.position.set(-W/2+0.3,2.4,-1.2); scene.add(s2);
+
+    flames = [chLight, redGlow, deskSpot, doorLight, s1, s2];
+}
+
+// ================= GYROSCOOP (aangepast, geen broken imports) =================
+function setupGyroscope() {
+    return new Promise((resolve,reject)=>{
+        const attach=()=>{
+            window.addEventListener('deviceorientation',e=>{
+                deviceOrientation.alpha=e.alpha||0; deviceOrientation.beta=e.beta||0; deviceOrientation.gamma=e.gamma||0;
+            },true);
+            resolve(true);
+        };
+        if (typeof DeviceOrientationEvent!=='undefined' && typeof DeviceOrientationEvent.requestPermission==='function') {
+            DeviceOrientationEvent.requestPermission().then(s=>s==='granted'?attach():reject(new Error('toegang geweigerd'))).catch(reject);
+        } else attach();
+    });
+}
+const _e=new THREE.Euler(), _q=new THREE.Quaternion(), _z=new THREE.Vector3(0,0,1);
+const _q1=new THREE.Quaternion(-Math.sqrt(0.5),0,0,Math.sqrt(0.5));
+function updateGyro(){
+    const a=THREE.MathUtils.degToRad(deviceOrientation.alpha);
+    const b=THREE.MathUtils.degToRad(deviceOrientation.beta);
+    const g=THREE.MathUtils.degToRad(deviceOrientation.gamma);
+    const o=THREE.MathUtils.degToRad(screenAngle);
+    _e.set(b,a,-g,'YXZ'); _q.setFromEuler(_e); _q.multiply(_q1);
+    _q.multiply(new THREE.Quaternion().setFromAxisAngle(_z,-o));
+    headPivot.quaternion.copy(_q);
+}
+
+// ================= FLICKER + RENDER LOOP =================
+let flickerT=0;
+function animate(){
+    requestAnimationFrame(animate);
+    if(isVRActive){
+        updateGyro();
+        // kaars-flikker effect
+        flickerT+=0.1;
+        const f=1+Math.sin(flickerT*3.1)*0.06+Math.sin(flickerT*7.7)*0.05+(Math.random()-0.5)*0.04;
+        flames.forEach((l,i)=>{ if(l.isLight) l.intensity=l.userData.base??(l.userData.base=l.intensity); l.intensity=l.userData.base*f; });
+        const fl=document.getElementById('flicker');
+        fl.style.background=`rgba(120,20,10,${Math.max(0,(Math.random()-0.97))*0.15})`;
+
+        const hw=window.innerWidth/2, fh=window.innerHeight;
+        renderer.setScissorTest(true);
+        renderer.setViewport(0,0,hw,fh); renderer.setScissor(0,0,hw,fh); renderer.render(scene,leftCamera);
+        renderer.setViewport(hw,0,hw,fh); renderer.setScissor(hw,0,hw,fh); renderer.render(scene,rightCamera);
+    } else {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0,0,window.innerWidth,window.innerHeight);
+        renderer.render(scene,leftCamera);
+    }
+}
+function onResize(){
+    screenAngle = screen.orientation ? screen.orientation.angle : (window.orientation||0);
+    const w=window.innerWidth,h=window.innerHeight;
+    leftCamera.aspect=w/2/h; leftCamera.updateProjectionMatrix();
+    rightCamera.aspect=w/2/h; rightCamera.updateProjectionMatrix();
+    renderer.setSize(w,h);
+}
+window.addEventListener('orientationchange',onResize);
+
+// ================= UI: ENTER VR + FULLSCREEN + EXIT =================
+const startBtn=document.getElementById('start-btn');
+const uiLayer=document.getElementById('ui-layer');
+const statusText=document.getElementById('status-text');
+
+startBtn.addEventListener('click', async ()=>{
+    statusText.innerText='Wekken...';
+    try {
+        await setupGyroscope();
+        if(!AC) startAudio(); else AC.resume();
+        isVRActive=true;
+        uiLayer.classList.add('hidden');
+        try { await document.documentElement.requestFullscreen(); } catch(e){}
+        try { await screen.orientation.lock('landscape'); } catch(e){}
+    } catch(err){
+        statusText.innerText='Fout: '+err.message+' — probeer Chrome of Samsung Internet';
+        statusText.style.color='#ff5544';
+    }
+});
+
+// Exit: 3x snel tikken
+let taps=[], tapTimer=null;
+window.addEventListener('touchstart',()=>{
+    if(!isVRActive) return;
+    taps.push(Date.now());
+    taps=taps.filter(t=>Date.now()-t<700);
+    if(taps.length>=3){
+        isVRActive=false; taps=[];
+        if(AC){ masterGain.gain.linearRampToValueAtTime(0,AC.currentTime+0.5); setTimeout(()=>AC.close().catch(()=>{}),600); AC=null; }
+        if(document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+        uiLayer.classList.remove('hidden');
+        statusText.innerText='Teruggekeerd uit de kamer...';
+        statusText.style.color='#665544';
+    }
+});
+
+init();
+</script>
 </body>
 </html>
