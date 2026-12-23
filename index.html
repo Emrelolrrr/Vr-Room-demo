@@ -6,12 +6,22 @@
 <title>VR Horror Study</title>
 <style>
     body { margin:0; overflow:hidden; background:#000; font-family:'Georgia', serif; color:#e8d5b0; }
-    canvas { display:block; }
+    /* Canvas nu expliciet op de voorgrond */
+    canvas { display:block; position: absolute; top: 0; left: 0; z-index: 1; width: 100%; height: 100%; }
+    
+    #vignette {
+        position:absolute; top:0; left:0; width:100%; height:100%; z-index: 2; pointer-events:none;
+        background:radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.8) 100%);
+    }
+    #flicker {
+        position:absolute; top:0; left:0; width:100%; height:100%; z-index: 3; pointer-events:none;
+        background:rgba(120,20,10,0); transition:background 0.1s;
+    }
     #ui-layer {
         position:absolute; top:0; left:0; width:100%; height:100%;
         display:flex; flex-direction:column; justify-content:center; align-items:center;
         background:radial-gradient(circle, rgba(30,5,5,0.95) 0%, rgba(0,0,0,0.99) 100%);
-        z-index:20; transition:opacity 1s ease;
+        z-index: 10; transition:opacity 1s ease;
     }
     h1 { font-size:26px; letter-spacing:6px; text-transform:uppercase; color:#c9a04e;
          text-shadow:0 0 20px rgba(180,40,20,0.8); margin-bottom:8px; font-weight:400; }
@@ -25,24 +35,25 @@
     button:active { transform:scale(0.96); }
     .hidden { opacity:0; pointer-events:none; }
     .status { margin-top:25px; font-size:12px; color:#665544; text-align:center; padding:0 30px; line-height:1.6; }
-    #vignette {
-        position:absolute; top:0; left:0; width:100%; height:100%; z-index:5; pointer-events:none;
-        background:radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.9) 100%);
-    }
-    #flicker {
-        position:absolute; top:0; left:0; width:100%; height:100%; z-index:6; pointer-events:none;
-        background:rgba(120,20,10,0); transition:background 0.1s;
+    
+    /* Rode flits om te bewijzen dat 3D werkt */
+    #flash {
+        position:absolute; top:0; left:0; width:100%; height:100%; z-index: 4; pointer-events:none;
+        background:rgba(255,0,0,0.8); opacity: 0; transition: opacity 0.5s;
     }
 </style>
 </head>
 <body>
+
+<div id="flash"></div>
 <div id="vignette"></div>
 <div id="flicker"></div>
+
 <div id="ui-layer">
     <h1>The Study</h1>
     <div class="sub">— een kamer die luistert —</div>
     <button id="start-btn">Enter VR</button>
-    <div class="status" id="status-text">Zet je volume aan.⁮<br>3x snel tikken = terug</div>
+    <div class="status" id="status-text">Zet je volume aan.<br>3x snel tikken = terug</div>
 </div>
 
 <script type="importmap">
@@ -58,7 +69,7 @@ let leftCamera, rightCamera, headPivot;
 let deviceOrientation = { alpha:0, beta:0, gamma:0 }, screenAngle = 0;
 let AC = null, masterGain = null;
 
-// ================= TEXTURE FABRIEK (alles met code getekend) =================
+// ================= TEXTURE FABRIEK =================
 function canvasTex(w, h, fn, repeat) {
     const c = document.createElement('canvas'); c.width=w; c.height=h;
     fn(c.getContext('2d'), w, h);
@@ -69,15 +80,13 @@ function canvasTex(w, h, fn, repeat) {
     return t;
 }
 
-// Rode damast muur met gouden motieven + vuil
 function damastTex() {
     return canvasTex(1024, 1024, (ctx,w,h) => {
         ctx.fillStyle = '#5e1512'; ctx.fillRect(0,0,w,h);
         for (let y=0; y<h; y+=64) for (let x=0; x<w; x+=64) {
             const ox = (y/64)%2 ? 32 : 0;
             ctx.save(); ctx.translate(x+ox+32, y+32);
-            ctx.strokeStyle = 'rgba(201,160,78,0.28)'; ctx.lineWidth = 2;
-            // bloemmotief
+            ctx.strokeStyle = 'rgba(201,160,78,0.35)'; ctx.lineWidth = 2;
             for (let a=0; a<4; a++) {
                 ctx.rotate(Math.PI/2);
                 ctx.beginPath();
@@ -85,17 +94,16 @@ function damastTex() {
                 ctx.stroke();
             }
             ctx.beginPath(); ctx.arc(0,0,4,0,Math.PI*2);
-            ctx.fillStyle='rgba(201,160,78,0.35)'; ctx.fill();
+            ctx.fillStyle='rgba(201,160,78,0.4)'; ctx.fill();
             ctx.restore();
         }
-        // ouderdomsvlekken
         for (let i=0;i<400;i++){
-            ctx.fillStyle=`rgba(${Math.random()>0.5?0:90},${20+Math.random()*30},10,${Math.random()*0.12})`;
+            ctx.fillStyle=`rgba(${Math.random()>0.5?0:90},${20+Math.random()*30},10,${Math.random()*0.15})`;
             ctx.beginPath(); ctx.arc(Math.random()*w,Math.random()*h,Math.random()*40+5,0,Math.PI*2); ctx.fill();
         }
     });
 }
-// Gouden barok-ornament strook (fries)
+
 function giltTex() {
     return canvasTex(512, 256, (ctx,w,h) => {
         ctx.fillStyle='#3a2410'; ctx.fillRect(0,0,w,h);
@@ -113,12 +121,12 @@ function giltTex() {
         }
     }, [6,1]);
 }
-// Donker mahoniehout
+
 function woodTex(base, light) {
     return canvasTex(512,512,(ctx,w,h)=>{
         ctx.fillStyle=base; ctx.fillRect(0,0,w,h);
         for(let i=0;i<300;i++){
-            ctx.strokeStyle=`rgba(${light},${Math.random()*0.25+0.05})`;
+            ctx.strokeStyle=`rgba(${light},${Math.random()*0.3+0.1})`;
             ctx.lineWidth=Math.random()*2+0.5;
             const y=Math.random()*h;
             ctx.beginPath(); ctx.moveTo(0,y);
@@ -127,43 +135,26 @@ function woodTex(base, light) {
         }
     });
 }
-// Perzisch tapijt
+
 function carpetTex() {
     return canvasTex(1024,1024,(ctx,w,h)=>{
         ctx.fillStyle='#6e1a14'; ctx.fillRect(0,0,w,h);
-        // rand
         ctx.strokeStyle='#c9a04e'; ctx.lineWidth=14; ctx.strokeRect(40,40,w-80,h-80);
         ctx.strokeStyle='#2a0d0a'; ctx.lineWidth=26; ctx.strokeRect(70,70,w-140,h-140);
-        for(let i=0;i<24;i++){ // rand-motieven
+        for(let i=0;i<24;i++){
             ctx.fillStyle='#d8b060';
             const t=i/24*Math.PI*2;
             ctx.beginPath(); ctx.arc(w/2+Math.cos(t)*440, h/2+Math.sin(t)*440, 10,0,Math.PI*2); ctx.fill();
         }
-        // medaillon
         ctx.fillStyle='#3d0f0c';
         ctx.beginPath(); ctx.ellipse(w/2,h/2,220,160,0,0,Math.PI*2); ctx.fill();
         ctx.strokeStyle='#c9a04e'; ctx.lineWidth=6; ctx.stroke();
         ctx.fillStyle='#8a2418';
         ctx.beginPath(); ctx.ellipse(w/2,h/2,120,80,0,0,Math.PI*2); ctx.fill();
-        // slijtage
-        for(let i=0;i<8000;i++){
-            ctx.fillStyle=`rgba(0,0,0,${Math.random()*0.08})`;
-            ctx.fillRect(Math.random()*w,Math.random()*h,2,2);
-        }
     });
 }
-// Pleister plafond
-function plasterTex(col) {
-    return canvasTex(512,512,(ctx,w,h)=>{
-        ctx.fillStyle=col; ctx.fillRect(0,0,w,h);
-        for(let i=0;i<6000;i++){
-            ctx.fillStyle=`rgba(0,0,0,${Math.random()*0.06})`;
-            ctx.fillRect(Math.random()*w,Math.random()*h,Math.random()*3,Math.random()*3);
-        }
-    },[3,3]);
-}
 
-// ================= AUDIO: RARE GELUIDEN 100% MET CODE =================
+// ================= AUDIO =================
 function noiseBuffer(ctx, brown) {
     const len = ctx.sampleRate * 2;
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -175,54 +166,46 @@ function noiseBuffer(ctx, brown) {
     }
     return buf;
 }
+
 function startAudio() {
     AC = new (window.AudioContext||window.webkitAudioContext)();
     masterGain = AC.createGain(); masterGain.gain.value = 0.9; masterGain.connect(AC.destination);
 
-    // 1) Lage drone (twee ontstemde sine = griezelige zweving)
     const d1=AC.createOscillator(), d2=AC.createOscillator(), dG=AC.createGain(), dF=AC.createBiquadFilter();
-    d1.frequency.value=47; d2.frequency.value=47.6;
-    d1.type=d2.type='sine'; dF.type='lowpass'; dF.frequency.value=180;
-    dG.gain.value=0.09;
-    d1.connect(dF); d2.connect(dF); dF.connect(dG); dG.connect(masterGain);
-    d1.start(); d2.start();
+    d1.frequency.value=47; d2.frequency.value=47.6; d1.type=d2.type='sine'; dF.type='lowpass'; dF.frequency.value=180;
+    dG.gain.value=0.12; d1.connect(dF); d2.connect(dF); dF.connect(dG); dG.connect(masterGain); d1.start(); d2.start();
 
-    // 2) Wind (bruine ruis + bandpass die ademt)
     const wind=AC.createBufferSource(); wind.buffer=noiseBuffer(AC,true); wind.loop=true;
     const wF=AC.createBiquadFilter(); wF.type='bandpass'; wF.frequency.value=350; wF.Q.value=0.6;
-    const wG=AC.createGain(); wG.gain.value=0.05;
+    const wG=AC.createGain(); wG.gain.value=0.08;
     const wLFO=AC.createOscillator(), wLFOG=AC.createGain();
     wLFO.frequency.value=0.07; wLFOG.gain.value=220;
     wLFO.connect(wLFOG); wLFOG.connect(wF.frequency); wLFO.start();
     wind.connect(wF); wF.connect(wG); wG.connect(masterGain); wind.start();
 
-    // 3) Willekeurige krakende vloer
     function creak(){
         const o=AC.createOscillator(), g=AC.createGain(), f=AC.createBiquadFilter();
         o.type='sawtooth'; f.type='bandpass'; f.frequency.value=600; f.Q.value=8;
         const t=AC.currentTime;
         o.frequency.setValueAtTime(120+Math.random()*80, t);
         o.frequency.exponentialRampToValueAtTime(40, t+0.5);
-        g.gain.setValueAtTime(0, t);
-        g.gain.linearRampToValueAtTime(0.12, t+0.08);
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.15, t+0.08);
         g.gain.exponentialRampToValueAtTime(0.001, t+0.6);
         o.connect(f); f.connect(g); g.connect(masterGain); o.start(t); o.stop(t+0.7);
         setTimeout(creak, 5000+Math.random()*11000);
     }
     setTimeout(creak, 3000);
 
-    // 4) Verre bonken
     function thud(){
         const o=AC.createOscillator(), g=AC.createGain();
         o.type='sine'; const t=AC.currentTime;
         o.frequency.setValueAtTime(55, t); o.frequency.exponentialRampToValueAtTime(28, t+0.35);
-        g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.4);
+        g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.4);
         o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+0.45);
         setTimeout(thud, 9000+Math.random()*18000);
     }
     setTimeout(thud, 7000);
 
-    // 5) Gefluister
     function whisper(){
         const s=AC.createBufferSource(); s.buffer=noiseBuffer(AC,false); s.loop=true;
         const f=AC.createBiquadFilter(); f.type='bandpass'; f.frequency.value=2600; f.Q.value=6;
@@ -230,7 +213,7 @@ function startAudio() {
         const t=AC.currentTime, dur=1.5+Math.random()*2;
         for(let i=0;i<6;i++){
             g.gain.setValueAtTime(0, t+i*0.3);
-            g.gain.linearRampToValueAtTime(0.04+Math.random()*0.05, t+i*0.3+0.15);
+            g.gain.linearRampToValueAtTime(0.06+Math.random()*0.05, t+i*0.3+0.15);
         }
         g.gain.linearRampToValueAtTime(0, t+dur);
         s.connect(f); f.connect(g); g.connect(masterGain); s.start(t); s.stop(t+dur);
@@ -238,39 +221,25 @@ function startAudio() {
     }
     setTimeout(whisper, 10000);
 
-    // 6) Hartslag die opkomt en wegebt
     function heartbeat(){
         const t=AC.currentTime;
         [0, 0.22].forEach((off,idx)=>{
             const o=AC.createOscillator(), g=AC.createGain();
             o.type='sine'; o.frequency.setValueAtTime(65, t+off);
-            g.gain.setValueAtTime(idx?0.1:0.18, t+off);
+            g.gain.setValueAtTime(idx?0.12:0.2, t+off);
             g.gain.exponentialRampToValueAtTime(0.001, t+off+0.18);
             o.connect(g); g.connect(masterGain); o.start(t+off); o.stop(t+off+0.2);
         });
         setTimeout(heartbeat, 1050);
     }
     setTimeout(heartbeat, 12000);
-
-    // 7) Zeldzaam hoog schreeuwend snaar-geluid
-    function screech(){
-        const o=AC.createOscillator(), g=AC.createGain(), v=AC.createOscillator(), vg=AC.createGain();
-        o.type='sine'; o.frequency.value=1900+Math.random()*600;
-        v.frequency.value=18; vg.gain.value=60; v.connect(vg); vg.connect(o.frequency); v.start();
-        const t=AC.currentTime;
-        g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(0.02,t+0.8);
-        g.gain.linearRampToValueAtTime(0,t+2.2);
-        o.connect(g); g.connect(masterGain); o.start(t); o.stop(t+2.3); v.stop(t+2.3);
-        setTimeout(screech, 25000+Math.random()*40000);
-    }
-    setTimeout(screech, 20000);
 }
 
 // ================= SCENE =================
 function init() {
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x050202);
-    scene.fog = new THREE.FogExp2(0x0a0303, 0.055);
+    scene.background = new THREE.Color(0x110505); // Niet meer pitch zwart
+    scene.fog = new THREE.FogExp2(0x0a0303, 0.04);
 
     headPivot = new THREE.Object3D();
     headPivot.position.set(0, 1.62, 1.6);
@@ -288,7 +257,7 @@ function init() {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
+    renderer.toneMappingExposure = 1.6; // VEEL helderder zodat je het ziet!
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     document.body.appendChild(renderer.domElement);
 
@@ -297,37 +266,33 @@ function init() {
     animate();
 }
 
-const W=8, D=6, H=4; // kamer maten
+const W=8, D=6, H=4;
 
 function buildRoom() {
-    const wallMat = new THREE.MeshStandardMaterial({ map:damastTex(), bumpMap:damastTex(), bumpScale:0.02, roughness:0.85 });
+    const wallMat = new THREE.MeshStandardMaterial({ map:damastTex(), bumpMap:damastTex(), bumpScale:0.03, roughness:0.85 });
     const woodMat = new THREE.MeshStandardMaterial({ map:woodTex('#241209','120,70,30'), roughness:0.55, metalness:0.05 });
     const giltMat = new THREE.MeshStandardMaterial({ map:giltTex(), roughness:0.4, metalness:0.5 });
     const darkWood = new THREE.MeshStandardMaterial({ map:woodTex('#1c0d06','90,50,25'), roughness:0.6 });
 
-    // Vloer + plafond
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(W,D), woodMat);
     floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; scene.add(floor);
 
-    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W,D), new THREE.MeshStandardMaterial({ map:plasterTex('#2a1512'), roughness:1 }));
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W,D), new THREE.MeshStandardMaterial({ map:canvasTex(512,512,(ctx,w,h)=>{ctx.fillStyle='#2a1512';ctx.fillRect(0,0,w,h);},[3,3]), roughness:1 }));
     ceil.rotation.x=Math.PI/2; ceil.position.y=H; scene.add(ceil);
 
-    // Rood gloeiend plafondpaneel (zoals op je foto)
     const glowPanel = new THREE.Mesh(new THREE.PlaneGeometry(2.2,1.4),
-        new THREE.MeshStandardMaterial({ color:0x8a1810, emissive:0xff2a10, emissiveIntensity:0.9, fog:false }));
+        new THREE.MeshStandardMaterial({ color:0x8a1810, emissive:0xff2a10, emissiveIntensity:1.5, fog:false }));
     glowPanel.rotation.x=Math.PI/2; glowPanel.position.set(0,H-0.01,0.4); scene.add(glowPanel);
 
-    // Muren
     const mkWall=(w,h,pos,rotY)=>{
         const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h), wallMat);
         m.position.copy(pos); m.rotation.y=rotY; m.receiveShadow=true; scene.add(m); return m;
     };
-    mkWall(W,H,new THREE.Vector3(0,H/2,-D/2),0);          // achter (bureau/deur)
-    mkWall(W,H,new THREE.Vector3(0,H/2,D/2),Math.PI);     // voor
-    mkWall(D,H,new THREE.Vector3(-W/2,H/2,0),Math.PI/2);  // links
-    mkWall(D,H,new THREE.Vector3(W/2,H/2,0),-Math.PI/2);  // rechts
+    mkWall(W,H,new THREE.Vector3(0,H/2,-D/2),0);
+    mkWall(W,H,new THREE.Vector3(0,H/2,D/2),Math.PI);
+    mkWall(D,H,new THREE.Vector3(-W/2,H/2,0),Math.PI/2);
+    mkWall(D,H,new THREE.Vector3(W/2,H/2,0),-Math.PI/2);
 
-    // Gouden fries rondom bovenaan + lambrisering onderaan
     const mkTrim=(w,pos,rotY)=>{
         const t=new THREE.Mesh(new THREE.BoxGeometry(w,0.35,0.06), giltMat);
         t.position.copy(pos); t.rotation.y=rotY; scene.add(t);
@@ -339,7 +304,6 @@ function buildRoom() {
     mkTrim(D,new THREE.Vector3(-W/2+0.03,H-0.2,0),Math.PI/2);
     mkTrim(D,new THREE.Vector3(W/2-0.03,H-0.2,0),Math.PI/2);
 
-    // Pilasters (zuilen) op de hoeken + bij de deur, zoals op de foto
     const pilMat = new THREE.MeshStandardMaterial({ color:0x4a2018, roughness:0.5, metalness:0.15 });
     const mkPil=(x,z)=>{
         const p=new THREE.Mesh(new THREE.CylinderGeometry(0.16,0.2,H,12), pilMat);
@@ -353,7 +317,6 @@ function buildRoom() {
     mkPil(-W/2+0.3,D/2-0.3); mkPil(W/2-0.3,D/2-0.3);
     mkPil(-1.2,-D/2+0.25); mkPil(1.2,-D/2+0.25);
 
-    // Tapijt
     const rug=new THREE.Mesh(new THREE.PlaneGeometry(3.4,2.6),
         new THREE.MeshStandardMaterial({ map:carpetTex(), roughness:1 }));
     rug.rotation.x=-Math.PI/2; rug.position.set(0,0.015,-0.4); scene.add(rug);
@@ -361,23 +324,20 @@ function buildRoom() {
 
 function buildProps() {
     const woodMat = new THREE.MeshStandardMaterial({ map:woodTex('#241209','120,70,30'), roughness:0.5, metalness:0.05 });
-    const redVelvet = new THREE.MeshPhysicalMaterial({ color:0x6e1414, roughness:0.9, sheen:1, sheenColor:new THREE.Color(0xa03030) });
+    const redVelvet = new THREE.MeshPhysicalMaterial({ color:0x8a1a1a, roughness:0.8, sheen:1, sheenColor:new THREE.Color(0xc04040) });
     const brass = new THREE.MeshStandardMaterial({ color:0xc9a04e, metalness:0.9, roughness:0.25 });
 
-    // ---- BUREAU met gouden ruiten (midden-achter) ----
     const desk=new THREE.Group();
     const top=new THREE.Mesh(new THREE.BoxGeometry(2.4,0.09,1.1), woodMat);
     top.position.y=0.78; top.castShadow=true; top.receiveShadow=true; desk.add(top);
     const body=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.62,0.9), woodMat);
     body.position.set(0,0.44,0); body.castShadow=true; desk.add(body);
-    // gouden ruit-ornamenten op de voorkant
     for(let i=-1;i<=1;i++){
         const dia=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.16,0.02), brass);
         dia.rotation.z=Math.PI/4; dia.position.set(i*0.6,0.44,0.46); desk.add(dia);
     }
     desk.position.set(0,0,-1.6); scene.add(desk);
 
-    // Bureaulamp (koper/groen, zoals foto)
     const lampG=new THREE.Group();
     lampG.add(new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.11,0.03), brass));
     const arm=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.35), brass);
@@ -386,11 +346,10 @@ function buildProps() {
         new THREE.MeshStandardMaterial({ color:0x1d4a3a, metalness:0.4, roughness:0.4, side:THREE.DoubleSide }));
     shade.position.y=0.38; lampG.add(shade);
     const bulb=new THREE.Mesh(new THREE.SphereGeometry(0.045),
-        new THREE.MeshStandardMaterial({ color:0xffe0a0, emissive:0xffc060, emissiveIntensity:3, fog:false }));
+        new THREE.MeshStandardMaterial({ color:0xffe0a0, emissive:0xffc060, emissiveIntensity:5, fog:false }));
     bulb.position.y=0.35; lampG.add(bulb);
     lampG.position.set(0.7,0.83,-1.75); scene.add(lampG);
 
-    // Boeken + inkt op bureau
     const bookCols=[0x4a1a12,0x1a2a4a,0x2a3a1a,0x4a3a1a];
     for(let i=0;i<4;i++){
         const b=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.05,0.38),
@@ -398,7 +357,6 @@ function buildProps() {
         b.position.set(-0.85+i*0.02,0.85+i*0.05,-1.55); b.rotation.y=0.15*i; b.castShadow=true; scene.add(b);
     }
 
-    // ---- RODE STOEL bij bureau ----
     const chair=new THREE.Group();
     const seat=new THREE.Mesh(new THREE.BoxGeometry(0.55,0.12,0.55), redVelvet);
     seat.position.y=0.5; seat.castShadow=true; chair.add(seat);
@@ -412,7 +370,6 @@ function buildProps() {
     });
     chair.position.set(0.15,0,-0.55); chair.rotation.y=Math.PI+0.2; scene.add(chair);
 
-    // ---- RODE FAUTEUIL (linkerhoek, zoals foto) ----
     const arm1=new THREE.Group();
     const s1=new THREE.Mesh(new THREE.BoxGeometry(0.8,0.5,0.75), redVelvet); s1.position.y=0.3; s1.castShadow=true; arm1.add(s1);
     const b1=new THREE.Mesh(new THREE.BoxGeometry(0.8,0.85,0.2), redVelvet); b1.position.set(0,0.85,-0.28); b1.castShadow=true; arm1.add(b1);
@@ -420,7 +377,6 @@ function buildProps() {
     const a2=a1.clone(); a2.position.x=0.35; arm1.add(a2);
     arm1.position.set(-2.6,0,1.2); arm1.rotation.y=Math.PI/2.4; scene.add(arm1);
 
-    // ---- LADENKAST (rechterwand, zoals foto) ----
     const chest=new THREE.Group();
     const frame=new THREE.Mesh(new THREE.BoxGeometry(1.1,2.6,0.5), woodMat);
     frame.position.y=1.3; frame.castShadow=true; chest.add(frame);
@@ -435,14 +391,12 @@ function buildProps() {
     crest.position.y=2.72; chest.add(crest);
     chest.position.set(W/2-0.3,0,-0.6); chest.rotation.y=-Math.PI/2; scene.add(chest);
 
-    // ---- DEUR MET GLOEIEND GLAS (achterwand rechts, zoals foto) ----
     const door=new THREE.Group();
     const frameD=new THREE.Mesh(new THREE.BoxGeometry(1.5,2.6,0.12), woodMat);
     frameD.position.y=1.3; door.add(frameD);
     const glow=new THREE.Mesh(new THREE.PlaneGeometry(1.2,2.2),
-        new THREE.MeshStandardMaterial({ color:0x2a1408, emissive:0xff8030, emissiveIntensity:0.5, fog:false }));
+        new THREE.MeshStandardMaterial({ color:0x2a1408, emissive:0xff8030, emissiveIntensity:1.2, fog:false }));
     glow.position.set(0,1.3,0.07); door.add(glow);
-    // ruitverdeling
     for(let r=0;r<4;r++) for(let c=0;c<3;c++){
         const bar1=new THREE.Mesh(new THREE.BoxGeometry(0.03,2.2,0.03), woodMat);
         bar1.position.set(-0.6+c*0.6,1.3,0.08); door.add(bar1);
@@ -453,7 +407,6 @@ function buildProps() {
     ped.position.y=2.75; door.add(ped);
     door.position.set(1.8,0,-D/2+0.1); scene.add(door);
 
-    // ---- KROONLUCHTER ----
     const chand=new THREE.Group();
     const ring=new THREE.Mesh(new THREE.TorusGeometry(0.35,0.03,8,24), brass);
     ring.rotation.x=Math.PI/2; chand.add(ring);
@@ -467,14 +420,13 @@ function buildProps() {
             new THREE.MeshStandardMaterial({ color:0xe8dcc0, roughness:0.9 }));
         candle.position.set(Math.cos(a)*0.35,0.1,Math.sin(a)*0.35); chand.add(candle);
         const flame=new THREE.Mesh(new THREE.SphereGeometry(0.025,8,8),
-            new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:4, fog:false }));
+            new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:6, fog:false }));
         flame.position.set(Math.cos(a)*0.35,0.2,Math.sin(a)*0.35); flame.scale.y=1.6; chand.add(flame);
     }
     const chain=new THREE.Mesh(new THREE.CylinderGeometry(0.01,0.01,0.7), brass);
     chain.position.y=0.35; chand.add(chain);
     chand.position.set(0,H-0.75,-1.2); scene.add(chand);
 
-    // ---- WANDBEUGELS (sconces) met kaarsen ----
     const mkSconce=(x,y,z,rotY)=>{
         const g=new THREE.Group();
         const plate=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.3,0.04), giltMat); g.add(plate);
@@ -484,7 +436,7 @@ function buildProps() {
             new THREE.MeshStandardMaterial({ color:0xe8dcc0 }));
         cd.position.set(0,0.2,0.06); g.add(cd);
         const fl=new THREE.Mesh(new THREE.SphereGeometry(0.02,8,8),
-            new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:4, fog:false }));
+            new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:6, fog:false }));
         fl.position.set(0,0.3,0.06); fl.scale.y=1.5; g.add(fl);
         g.position.set(x,y,z); g.rotation.y=rotY; scene.add(g);
     };
@@ -493,20 +445,18 @@ function buildProps() {
     mkSconce(0,2.4,-D/2+0.06,0);
     mkSconce(-2.2,2.4,-D/2+0.06,0);
 
-    // ---- SPEGELS / LIJSTEN (linkerwand) ----
     const mkFrame=(x,y,z,rotY,w,h)=>{
         const f=new THREE.Group();
         const border=new THREE.Mesh(new THREE.BoxGeometry(w+0.1,h+0.1,0.05), giltMat); f.add(border);
         const inner=new THREE.Mesh(new THREE.PlaneGeometry(w,h),
-            new THREE.MeshStandardMaterial({ color:0x0a0505, metalness:0.6, roughness:0.15 }));
+            new THREE.MeshStandardMaterial({ color:0x1a0a0a, metalness:0.6, roughness:0.15 }));
         inner.position.z=0.03; f.add(inner);
         f.position.set(x,y,z); f.rotation.y=rotY; scene.add(f);
     };
     mkFrame(-W/2+0.06,1.9,0.4,Math.PI/2,0.7,1.0);
     mkFrame(-W/2+0.06,1.9,-1.6,Math.PI/2,0.7,1.0);
-    mkFrame(0,2.6,-D/2+0.06,0,0.9,0.7); // schilderij boven bureau
+    mkFrame(0,2.6,-D/2+0.06,0,0.9,0.7);
 
-    // ---- VLEERMUIZEN aan de muur ----
     const mkBat=(x,y,z)=>{
         const g=new THREE.Group();
         const body=new THREE.Mesh(new THREE.SphereGeometry(0.05,6,6), new THREE.MeshStandardMaterial({ color:0x0a0a0a }));
@@ -520,7 +470,6 @@ function buildProps() {
     };
     mkBat(-W/2+0.08,3.1,-0.4,0); mkBat(0.6,H-0.35,-D/2+0.1,0); mkBat(W/2-0.08,3.3,1.0,0);
 
-    // ---- HOED + JAS op standaard (rechterhoek, zoals foto) ----
     const stand=new THREE.Group();
     const pole=new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.04,1.8), woodMat);
     pole.position.y=0.9; stand.add(pole);
@@ -532,50 +481,44 @@ function buildProps() {
     brim.position.y=1.77; stand.add(brim);
     stand.position.set(W/2-0.6,0,1.6); scene.add(stand);
 
-    // ---- KLEINE KAST met kaars (linkerhoek) ----
     const cab=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.8,0.5), woodMat);
     cab.position.set(-W/2+0.55,0.4,-2.2); cab.castShadow=true; scene.add(cab);
     const cabCandle=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.2),
         new THREE.MeshStandardMaterial({ color:0xe8dcc0 }));
     cabCandle.position.set(-W/2+0.55,0.9,-2.2); scene.add(cabCandle);
     const cabFlame=new THREE.Mesh(new THREE.SphereGeometry(0.025,8,8),
-        new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:4, fog:false }));
+        new THREE.MeshStandardMaterial({ color:0xffd070, emissive:0xffa030, emissiveIntensity:6, fog:false }));
     cabFlame.position.set(-W/2+0.55,1.02,-2.2); cabFlame.scale.y=1.6; scene.add(cabFlame);
 }
 
 let flames=[];
 function buildLights() {
-    scene.add(new THREE.AmbientLight(0x2a0d08, 0.6));
-    scene.add(new THREE.HemisphereLight(0x3a1510, 0x050202, 0.4));
+    // VEEL helderder basislicht
+    scene.add(new THREE.AmbientLight(0x552222, 1.5)); 
+    scene.add(new THREE.HemisphereLight(0x6a2a20, 0x050202, 0.8));
 
-    // Kroonluchter warm licht
-    const chLight=new THREE.PointLight(0xff9040, 14, 8, 1.8);
+    const chLight=new THREE.PointLight(0xff9040, 18, 8, 1.8);
     chLight.position.set(0,H-0.7,-1.2); scene.add(chLight);
 
-    // Rode gloed van plafondpaneel
-    const redGlow=new THREE.PointLight(0xff2010, 8, 6, 2);
+    const redGlow=new THREE.PointLight(0xff2010, 12, 6, 2);
     redGlow.position.set(0,H-0.2,0.4); scene.add(redGlow);
 
-    // Bureaulamp spot (enige schaduw-lichtbron = goedkoop)
-    const deskSpot=new THREE.SpotLight(0xffb060, 20, 4, Math.PI/3.5, 0.5, 1.6);
+    const deskSpot=new THREE.SpotLight(0xffb060, 25, 4, Math.PI/3.5, 0.5, 1.6);
     deskSpot.position.set(0.7,1.2,-1.75);
     deskSpot.target.position.set(0.4,0.8,-1.6);
     deskSpot.castShadow=true;
     deskSpot.shadow.mapSize.set(1024,1024);
     scene.add(deskSpot); scene.add(deskSpot.target);
 
-    // Deur-gloed
-    const doorLight=new THREE.PointLight(0xff8030, 6, 5, 2);
+    const doorLight=new THREE.PointLight(0xff8030, 10, 5, 2);
     doorLight.position.set(1.8,1.4,-D/2+0.4); scene.add(doorLight);
 
-    // Sconce lichten (2, goedkoop)
-    const s1=new THREE.PointLight(0xffa050, 4, 4, 2); s1.position.set(-W/2+0.3,2.4,0.8); scene.add(s1);
-    const s2=new THREE.PointLight(0xffa050, 4, 4, 2); s2.position.set(-W/2+0.3,2.4,-1.2); scene.add(s2);
+    const s1=new THREE.PointLight(0xffa050, 8, 4, 2); s1.position.set(-W/2+0.3,2.4,0.8); scene.add(s1);
+    const s2=new THREE.PointLight(0xffa050, 8, 4, 2); s2.position.set(-W/2+0.3,2.4,-1.2); scene.add(s2);
 
     flames = [chLight, redGlow, deskSpot, doorLight, s1, s2];
 }
 
-// ================= GYROSCOOP (aangepast, geen broken imports) =================
 function setupGyroscope() {
     return new Promise((resolve,reject)=>{
         const attach=()=>{
@@ -589,9 +532,15 @@ function setupGyroscope() {
         } else attach();
     });
 }
+
 const _e=new THREE.Euler(), _q=new THREE.Quaternion(), _z=new THREE.Vector3(0,0,1);
 const _q1=new THREE.Quaternion(-Math.sqrt(0.5),0,0,Math.sqrt(0.5));
 function updateGyro(){
+    // Fallback als gyroscoop nog geen data heeft
+    if (deviceOrientation.alpha === 0 && deviceOrientation.beta === 0 && deviceOrientation.gamma === 0) {
+        headPivot.rotation.set(0,0,0);
+        return;
+    }
     const a=THREE.MathUtils.degToRad(deviceOrientation.alpha);
     const b=THREE.MathUtils.degToRad(deviceOrientation.beta);
     const g=THREE.MathUtils.degToRad(deviceOrientation.gamma);
@@ -601,16 +550,17 @@ function updateGyro(){
     headPivot.quaternion.copy(_q);
 }
 
-// ================= FLICKER + RENDER LOOP =================
 let flickerT=0;
 function animate(){
     requestAnimationFrame(animate);
     if(isVRActive){
         updateGyro();
-        // kaars-flikker effect
         flickerT+=0.1;
         const f=1+Math.sin(flickerT*3.1)*0.06+Math.sin(flickerT*7.7)*0.05+(Math.random()-0.5)*0.04;
-        flames.forEach((l,i)=>{ if(l.isLight) l.intensity=l.userData.base??(l.userData.base=l.intensity); l.intensity=l.userData.base*f; });
+        flames.forEach((l)=>{ 
+            if(!l.userData.base) l.userData.base = l.intensity; 
+            l.intensity = l.userData.base * f; 
+        });
         const fl=document.getElementById('flicker');
         fl.style.background=`rgba(120,20,10,${Math.max(0,(Math.random()-0.97))*0.15})`;
 
@@ -624,6 +574,7 @@ function animate(){
         renderer.render(scene,leftCamera);
     }
 }
+
 function onResize(){
     screenAngle = screen.orientation ? screen.orientation.angle : (window.orientation||0);
     const w=window.innerWidth,h=window.innerHeight;
@@ -633,16 +584,21 @@ function onResize(){
 }
 window.addEventListener('orientationchange',onResize);
 
-// ================= UI: ENTER VR + FULLSCREEN + EXIT =================
 const startBtn=document.getElementById('start-btn');
 const uiLayer=document.getElementById('ui-layer');
 const statusText=document.getElementById('status-text');
+const flashDiv=document.getElementById('flash');
 
 startBtn.addEventListener('click', async ()=>{
     statusText.innerText='Wekken...';
     try {
         await setupGyroscope();
         if(!AC) startAudio(); else AC.resume();
+        
+        // Rode flits om te bewijzen dat het werkt
+        flashDiv.style.opacity = '1';
+        setTimeout(() => { flashDiv.style.opacity = '0'; }, 300);
+
         isVRActive=true;
         uiLayer.classList.add('hidden');
         try { await document.documentElement.requestFullscreen(); } catch(e){}
@@ -653,7 +609,6 @@ startBtn.addEventListener('click', async ()=>{
     }
 });
 
-// Exit: 3x snel tikken
 let taps=[], tapTimer=null;
 window.addEventListener('touchstart',()=>{
     if(!isVRActive) return;
