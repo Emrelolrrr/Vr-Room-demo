@@ -1,85 +1,44 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>Ultra VR Study Room - S24 Edition</title>
     <style>
-        body {
-            margin: 0;
-            overflow: hidden;
-            background-color: #000;
-            font-family: 'Segoe UI', system-ui, sans-serif;
-            color: white;
-        }
-
-        canvas {
-            display: block;
-        }
-
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', system-ui, sans-serif; color: white; }
+        canvas { display: block; }
+        
         #ui-layer {
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            display: flex;
-            flex-direction: column;
-            justify-content: center;
-            align-items: center;
-            background: radial-gradient(circle, rgba(20, 20, 30, 0.95) 0%, rgba(0, 0, 0, 0.98) 100%);
-            z-index: 10;
-            transition: opacity 0.8s ease;
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            background: radial-gradient(circle, rgba(20,20,30,0.95) 0%, rgba(0,0,0,0.98) 100%);
+            z-index: 10; transition: opacity 0.8s ease;
         }
-
-        h1 {
-            font-size: 28px;
-            margin-bottom: 10px;
-            font-weight: 300;
-            letter-spacing: 4px;
-            text-transform: uppercase;
-        }
-
-        .subtitle {
-            font-size: 14px;
-            color: #888;
-            margin-bottom: 40px;
-        }
-
+        
+        h1 { font-size: 28px; margin-bottom: 10px; font-weight: 300; letter-spacing: 4px; text-transform: uppercase; }
+        .subtitle { font-size: 14px; color: #888; margin-bottom: 40px; }
+        
         button {
-            padding: 18px 50px;
-            font-size: 16px;
-            font-weight: 600;
-            letter-spacing: 2px;
+            padding: 18px 50px; font-size: 16px; font-weight: 600; letter-spacing: 2px;
             background: linear-gradient(135deg, #ff416c, #ff4b2b);
-            color: white;
-            border: none;
-            border-radius: 50px;
-            cursor: pointer;
+            color: white; border: none; border-radius: 50px; cursor: pointer;
             box-shadow: 0 10px 30px rgba(255, 65, 108, 0.4);
-            transition: all 0.3s;
-            text-transform: uppercase;
+            transition: all 0.3s; text-transform: uppercase;
         }
-
-        button:active {
-            transform: scale(0.95);
-            box-shadow: 0 5px 15px rgba(255, 65, 108, 0.6);
-        }
-
-        .hidden {
-            opacity: 0;
-            pointer-events: none;
-        }
-
-        .status {
-            margin-top: 20px;
-            font-size: 12px;
-            color: #666;
+        button:active { transform: scale(0.95); }
+        
+        .hidden { opacity: 0; pointer-events: none; }
+        .status { margin-top: 20px; font-size: 12px; color: #666; text-align: center; padding: 0 20px; }
+        
+        /* Debug overlay - shows sensor data */
+        #debug {
+            position: absolute; top: 10px; left: 10px;
+            background: rgba(0,0,0,0.7); padding: 8px 12px;
+            font-size: 11px; color: #0f0; font-family: monospace;
+            z-index: 100; border-radius: 4px; display: none;
         }
     </style>
 </head>
-
 <body>
 
     <div id="ui-layer">
@@ -88,43 +47,48 @@
         <button id="start-btn">ENTER VR</button>
         <div class="status" id="status-text">Tap to initialize sensors</div>
     </div>
+    
+    <div id="debug">Debug: Initializing...</div>
 
     <script type="importmap">
         {
             "imports": {
-                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
             }
         }
     </script>
 
     <script type="module">
         import * as THREE from 'three';
-        import {DeviceOrientationControls} from 'three/addons/controls/DeviceOrientationControls.js';
 
-        const CONFIG = {eyeSeparation: 0.064, fov: 75};
-        let scene, renderer, controls, isVRActive = false;
+        const CONFIG = { eyeSeparation: 0.064, fov: 75 };
+        let scene, renderer, isVRActive = false;
         let leftCamera, rightCamera, headPivot;
+        let deviceOrientation = { alpha: 0, beta: 0, gamma: 0 };
+        let screenOrientation = 0;
+        let compassHeading = 0;
 
-        // --- HIGH-FIDELITY TEXTURE GENERATORS ---
+        // Debug helper
+        const debugEl = document.getElementById('debug');
+        function debug(msg) {
+            console.log(msg);
+            debugEl.style.display = 'block';
+            debugEl.innerText = msg;
+        }
 
+        // --- HIGH-FIDELITY TEXTURE GENERATORS (same as before) ---
+        
         function createHighResWoodTexture() {
             const canvas = document.createElement('canvas');
             canvas.width = 1024; canvas.height = 1024;
             const ctx = canvas.getContext('2d');
-
-            // Base rich mahogany color
             ctx.fillStyle = '#3d2314';
             ctx.fillRect(0, 0, 1024, 1024);
-
-            // Planks
-            for (let i = 0; i < 8; i++) {
+            for(let i=0; i<8; i++) {
                 let y = i * 128;
                 ctx.fillStyle = `hsl(15, 40%, ${10 + Math.random() * 5}%)`;
                 ctx.fillRect(0, y, 1024, 126);
-
-                // Grain lines
-                for (let j = 0; j < 50; j++) {
+                for(let j=0; j<50; j++) {
                     ctx.strokeStyle = `rgba(0,0,0,${Math.random() * 0.15})`;
                     ctx.lineWidth = Math.random() * 2;
                     ctx.beginPath();
@@ -132,15 +96,13 @@
                     ctx.bezierCurveTo(256, y + Math.random() * 128, 768, y + Math.random() * 128, 1024, y + Math.random() * 128);
                     ctx.stroke();
                 }
-                // Plank separator
                 ctx.fillStyle = '#1a0f09';
                 ctx.fillRect(0, y + 126, 1024, 2);
             }
-
             const tex = new THREE.CanvasTexture(canvas);
             tex.wrapS = THREE.RepeatWrapping;
             tex.wrapT = THREE.RepeatWrapping;
-            tex.anisotropy = 16; // Crisp at angles on S24
+            tex.anisotropy = 16;
             return tex;
         }
 
@@ -148,18 +110,13 @@
             const canvas = document.createElement('canvas');
             canvas.width = 1024; canvas.height = 1024;
             const ctx = canvas.getContext('2d');
-
-            // Warm off-white/beige
             ctx.fillStyle = '#e8e4d9';
             ctx.fillRect(0, 0, 1024, 1024);
-
-            // Subtle plaster noise
-            for (let i = 0; i < 20000; i++) {
+            for(let i=0; i<20000; i++) {
                 let val = Math.random() * 30;
-                ctx.fillStyle = `rgba(${100 + val}, ${95 + val}, ${85 + val}, 0.05)`;
-                ctx.fillRect(Math.random() * 1024, Math.random() * 1024, Math.random() * 3 + 1, Math.random() * 3 + 1);
+                ctx.fillStyle = `rgba(${100+val}, ${95+val}, ${85+val}, 0.05)`;
+                ctx.fillRect(Math.random()*1024, Math.random()*1024, Math.random()*3+1, Math.random()*3+1);
             }
-
             const tex = new THREE.CanvasTexture(canvas);
             tex.wrapS = THREE.RepeatWrapping;
             tex.wrapT = THREE.RepeatWrapping;
@@ -171,14 +128,10 @@
             canvas.width = 128; canvas.height = 512;
             const ctx = canvas.getContext('2d');
             ctx.fillStyle = color;
-            ctx.fillRect(0, 0, 128, 512);
-
-            // Gold foil details
+            ctx.fillRect(0,0,128,512);
             ctx.fillStyle = '#d4af37';
             ctx.fillRect(20, 40, 88, 4);
             ctx.fillRect(20, 468, 88, 4);
-
-            // Title
             ctx.fillStyle = '#d4af37';
             ctx.font = 'bold 20px serif';
             ctx.textAlign = 'center';
@@ -187,18 +140,85 @@
             ctx.rotate(-Math.PI / 2);
             ctx.fillText(title, 0, 0);
             ctx.restore();
-
             return new THREE.CanvasTexture(canvas);
+        }
+
+        // --- CUSTOM GYROSCOPE HANDLER (No broken imports!) ---
+        
+        function setupGyroscope() {
+            return new Promise((resolve, reject) => {
+                // iOS 13+ requires permission
+                if (typeof DeviceOrientationEvent !== 'undefined' && 
+                    typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    DeviceOrientationEvent.requestPermission()
+                        .then(state => {
+                            if (state === 'granted') {
+                                attachListeners();
+                                resolve(true);
+                            } else {
+                                reject(new Error('iOS permission denied'));
+                            }
+                        })
+                        .catch(reject);
+                } else {
+                    // Android / Desktop - just attach
+                    attachListeners();
+                    resolve(true);
+                }
+                
+                function attachListeners() {
+                    window.addEventListener('deviceorientation', (event) => {
+                        deviceOrientation.alpha = event.alpha || 0;
+                        deviceOrientation.beta = event.beta || 0;
+                        deviceOrientation.gamma = event.gamma || 0;
+                        debug(`Gyro: α=${deviceOrientation.alpha.toFixed(1)} β=${deviceOrientation.beta.toFixed(1)} γ=${deviceOrientation.gamma.toFixed(1)}`);
+                    }, true);
+                    
+                    window.addEventListener('orientationchange', () => {
+                        screenOrientation = window.orientation || 0;
+                    });
+                    
+                    // Fallback: if no data after 2 seconds, warn
+                    setTimeout(() => {
+                        if (deviceOrientation.alpha === 0 && deviceOrientation.beta === 0 && deviceOrientation.gamma === 0) {
+                            debug('WARNING: No gyro data detected!');
+                        }
+                    }, 2000);
+                }
+            });
+        }
+
+        // Convert device orientation to camera rotation
+        const euler = new THREE.Euler();
+        const quaternion = new THREE.Quaternion();
+        const zee = new THREE.Vector3(0, 0, 1);
+        const q0 = new THREE.Quaternion();
+        const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
+
+        function updateCameraFromGyro() {
+            const alpha = THREE.MathUtils.degToRad(deviceOrientation.alpha || 0);
+            const beta = THREE.MathUtils.degToRad(deviceOrientation.beta || 0);
+            const gamma = THREE.MathUtils.degToRad(deviceOrientation.gamma || 0);
+            const orient = THREE.MathUtils.degToRad(screenOrientation || 0);
+
+            euler.set(beta, alpha, -gamma, 'YXZ');
+            quaternion.setFromEuler(euler);
+            quaternion.multiply(q1);
+            quaternion.multiply(q0.setFromAxisAngle(zee, -orient));
+            
+            headPivot.quaternion.copy(quaternion);
         }
 
         // --- SCENE INITIALIZATION ---
 
         function init() {
+            debug('Initializing scene...');
             scene = new THREE.Scene();
             scene.background = new THREE.Color(0x0a0a0c);
             scene.fog = new THREE.FogExp2(0x0a0a0c, 0.02);
 
             headPivot = new THREE.Object3D();
+            headPivot.position.set(0, 1.6, 0); // Eye height
             scene.add(headPivot);
 
             const aspect = window.innerWidth / 2 / window.innerHeight;
@@ -210,42 +230,37 @@
             rightCamera.position.x = CONFIG.eyeSeparation / 2;
             headPivot.add(rightCamera);
 
-            // S24 Renderer Settings
-            renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: "high-performance"});
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
             renderer.setSize(window.innerWidth, window.innerHeight);
-            // S24 has high DPI, cap at 2.5 for VR performance while keeping it sharp
             renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2.5));
             renderer.shadowMap.enabled = true;
             renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-            renderer.toneMapping = THREE.ACESFilmicToneMapping; // Cinematic color grading
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
             renderer.toneMappingExposure = 1.2;
             renderer.outputColorSpace = THREE.SRGBColorSpace;
             document.body.appendChild(renderer.domElement);
-
-            controls = new DeviceOrientationControls(headPivot);
 
             buildUltraRoom();
             setupUltraLighting();
 
             window.addEventListener('resize', onWindowResize);
+            debug('Scene ready. Tap ENTER VR.');
             animate();
         }
 
+        // --- ROOM BUILD (same beautiful room as before) ---
         function buildUltraRoom() {
             const woodTex = createHighResWoodTexture();
             const wallTex = createPlasterWallTexture();
 
-            // Materials
-            const floorMat = new THREE.MeshStandardMaterial({map: woodTex, roughness: 0.4, metalness: 0.1});
+            const floorMat = new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.4, metalness: 0.1 });
             woodTex.repeat.set(3, 3);
-            const wallMat = new THREE.MeshStandardMaterial({map: wallTex, roughness: 0.9});
-            const ceilingMat = new THREE.MeshStandardMaterial({color: 0xf4f1ea, roughness: 1.0});
-
-            const polishedWoodMat = new THREE.MeshPhysicalMaterial({
-                map: woodTex, roughness: 0.2, metalness: 0.0, clearcoat: 0.8, clearcoatRoughness: 0.1
+            const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9 });
+            const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 1.0 });
+            const polishedWoodMat = new THREE.MeshPhysicalMaterial({ 
+                map: woodTex, roughness: 0.2, metalness: 0.0, clearcoat: 0.8, clearcoatRoughness: 0.1 
             });
 
-            // Room Shell (6m x 5m x 3.5m)
             const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 5), floorMat);
             floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 
@@ -261,90 +276,72 @@
             const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(5, 3.5), wallMat);
             rightWall.rotation.y = -Math.PI / 2; rightWall.position.set(3, 1.75, 0); rightWall.receiveShadow = true; scene.add(rightWall);
 
-            // --- FURNITURE ---
-
-            // 1. The Desk (Polished Mahogany)
+            // Desk
             const deskGroup = new THREE.Group();
             const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 1.0), polishedWoodMat);
             deskTop.position.y = 0.76; deskTop.castShadow = true; deskTop.receiveShadow = true;
             deskGroup.add(deskTop);
 
-            // Desk Legs/Panels
-            const legMat = new THREE.MeshStandardMaterial({color: 0x2a170d, roughness: 0.5});
+            const legMat = new THREE.MeshStandardMaterial({ color: 0x2a170d, roughness: 0.5 });
             const leftPanel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.9), legMat);
             leftPanel.position.set(-1.05, 0.36, 0); leftPanel.castShadow = true; deskGroup.add(leftPanel);
             const rightPanel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.72, 0.9), legMat);
             rightPanel.position.set(1.05, 0.36, 0); rightPanel.castShadow = true; deskGroup.add(rightPanel);
-
-            // Drawers
-            const drawerMat = new THREE.MeshStandardMaterial({color: 0x3d2314, roughness: 0.6});
-            for (let i = 0; i < 3; i++) {
+            
+            const drawerMat = new THREE.MeshStandardMaterial({ color: 0x3d2314, roughness: 0.6 });
+            for(let i=0; i<3; i++) {
                 const drawer = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 0.02), drawerMat);
                 drawer.position.set(0.6, 0.15 + (i * 0.22), 0.46);
                 deskGroup.add(drawer);
-                // Handle
                 const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.1), new THREE.MeshStandardMaterial({color: 0xd4af37, metalness: 0.8, roughness: 0.2}));
-                handle.rotation.z = Math.PI / 2; handle.position.set(0.6, 0.15 + (i * 0.22), 0.48);
+                handle.rotation.z = Math.PI/2; handle.position.set(0.6, 0.15 + (i * 0.22), 0.48);
                 deskGroup.add(handle);
             }
-
             deskGroup.position.set(0, 0, -1.8);
             scene.add(deskGroup);
 
-            // Easter Egg: Thai Curry Recipe Book on Desk
+            // Thai Curry Easter Egg
             const curryBookTex = createBookTexture("THAI CURRY", "#8B0000");
             const curryBook = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.04, 0.3), new THREE.MeshStandardMaterial({map: curryBookTex}));
             curryBook.position.set(-0.5, 0.82, -1.7); curryBook.rotation.y = 0.2; curryBook.castShadow = true;
             scene.add(curryBook);
 
-            // 2. Leather Armchair
+            // Leather Armchair
             const chairGroup = new THREE.Group();
-            const leatherMat = new THREE.MeshPhysicalMaterial({color: 0x4a2c20, roughness: 0.6, sheen: 0.5, sheenColor: new THREE.Color(0x8b5a40)});
-
+            const leatherMat = new THREE.MeshPhysicalMaterial({ color: 0x4a2c20, roughness: 0.6, sheen: 0.5, sheenColor: new THREE.Color(0x8b5a40) });
             const seat = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.15, 0.8), leatherMat);
             seat.position.y = 0.45; seat.castShadow = true; chairGroup.add(seat);
-
             const back = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.9, 0.15), leatherMat);
             back.position.set(0, 0.9, -0.32); back.castShadow = true; chairGroup.add(back);
-
             const armL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.8), leatherMat);
             armL.position.set(-0.45, 0.6, 0); armL.castShadow = true; chairGroup.add(armL);
             const armR = armL.clone(); armR.position.x = 0.45; chairGroup.add(armR);
 
-            // Chair wooden legs
             const cLegGeo = new THREE.CylinderGeometry(0.03, 0.02, 0.4);
             [[-0.3, 0.2, -0.3], [0.3, 0.2, -0.3], [-0.3, 0.2, 0.3], [0.3, 0.2, 0.3]].forEach(p => {
                 const l = new THREE.Mesh(cLegGeo, polishedWoodMat);
                 l.position.set(...p); l.castShadow = true; chairGroup.add(l);
             });
-
             chairGroup.position.set(0, 0, -0.6);
             chairGroup.rotation.y = Math.PI;
             scene.add(chairGroup);
 
-            // 3. Bookshelf with Easter Egg
+            // Bookshelf with La Pizzeria Easter Egg
             const shelfGroup = new THREE.Group();
-            const shelfWood = new THREE.MeshStandardMaterial({color: 0x2a170d, roughness: 0.7});
-
-            // Frame
+            const shelfWood = new THREE.MeshStandardMaterial({ color: 0x2a170d, roughness: 0.7 });
             const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.5, 0.4), shelfWood);
             sideL.position.set(-0.8, 1.25, 0); sideL.castShadow = true; shelfGroup.add(sideL);
             const sideR = sideL.clone(); sideR.position.x = 0.8; shelfGroup.add(sideR);
-
-            // Shelves & Books
+            
             const bookColors = ['#1a365d', '#2d3748', '#742a2a', '#22543d', '#4a235a'];
-            for (let i = 0; i < 5; i++) {
+            for(let i=0; i<5; i++) {
                 const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.04, 0.38), shelfWood);
                 shelf.position.y = 0.1 + (i * 0.55); shelf.receiveShadow = true; shelfGroup.add(shelf);
-
-                // Populate with books
                 let xPos = -0.7;
-                while (xPos < 0.7) {
+                while(xPos < 0.7) {
                     let w = 0.05 + Math.random() * 0.05;
                     let h = 0.3 + Math.random() * 0.15;
                     let col = bookColors[Math.floor(Math.random() * bookColors.length)];
-
-                    // Special La Pizzeria Box on the 3rd shelf
                     if (i === 2 && xPos > 0.2 && xPos < 0.4) {
                         const pizzaBoxTex = createBookTexture("LA PIZZERIA", "#ffffff");
                         const pizzaBox = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.2), new THREE.MeshStandardMaterial({map: pizzaBoxTex}));
@@ -354,63 +351,46 @@
                         xPos += 0.25;
                         continue;
                     }
-
-                    const book = new THREE.Mesh(
-                        new THREE.BoxGeometry(w, h, 0.25),
-                        new THREE.MeshStandardMaterial({color: col, roughness: 0.8})
-                    );
-                    book.position.set(xPos, shelf.position.y + 0.02 + (h / 2), 0);
-                    book.rotation.z = (Math.random() - 0.5) * 0.05; // Slight tilt
+                    const book = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.25), new THREE.MeshStandardMaterial({ color: col, roughness: 0.8 }));
+                    book.position.set(xPos, shelf.position.y + 0.02 + (h/2), 0);
+                    book.rotation.z = (Math.random() - 0.5) * 0.05;
                     book.castShadow = true;
                     shelfGroup.add(book);
                     xPos += w + 0.01;
                 }
             }
-
             shelfGroup.position.set(-2.7, 0, -0.5);
             shelfGroup.rotation.y = Math.PI / 2;
             scene.add(shelfGroup);
 
-            // 4. Desk Lamp (Emissive)
+            // Desk Lamp
             const lampGroup = new THREE.Group();
-            const metalMat = new THREE.MeshStandardMaterial({color: 0x111111, metalness: 0.9, roughness: 0.2});
-            const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.03), metalMat);
-            lampGroup.add(lampBase);
+            const metalMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.2 });
+            lampGroup.add(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.03), metalMat));
             const lampArm = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.5), metalMat);
             lampArm.position.y = 0.25; lampGroup.add(lampArm);
-
-            // Lamp Shade with Emissive Bulb inside
-            const shadeMat = new THREE.MeshStandardMaterial({color: 0x222222, side: THREE.DoubleSide});
-            const shade = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.2, 32, 1, true), shadeMat);
+            const shade = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.2, 32, 1, true), new THREE.MeshStandardMaterial({ color: 0x222222, side: THREE.DoubleSide }));
             shade.position.y = 0.5; shade.rotation.x = Math.PI; lampGroup.add(shade);
-
-            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshStandardMaterial({color: 0xffddaa, emissive: 0xffddaa, emissiveIntensity: 2}));
+            const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.04), new THREE.MeshStandardMaterial({ color: 0xffddaa, emissive: 0xffddaa, emissiveIntensity: 2 }));
             bulb.position.y = 0.45; lampGroup.add(bulb);
-
             lampGroup.position.set(0.8, 0.8, -1.9);
             scene.add(lampGroup);
 
-            // 5. Rug
-            const rugMat = new THREE.MeshStandardMaterial({color: 0x5c3a21, roughness: 1.0});
-            const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.8), rugMat);
+            // Rug
+            const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 1.8), new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 1.0 }));
             rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.01, -1.2);
             scene.add(rug);
         }
 
         function setupUltraLighting() {
-            // Ambient fill
             scene.add(new THREE.AmbientLight(0x404050, 0.5));
+            scene.add(new THREE.HemisphereLight(0xffeeb1, 0x080820, 0.6));
 
-            // Hemisphere for natural sky/ground bounce
-            const hemi = new THREE.HemisphereLight(0xffeeb1, 0x080820, 0.6);
-            scene.add(hemi);
-
-            // Main Window Light (Simulated Sun)
             const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.5);
             sunLight.position.set(4, 4, 2);
             sunLight.target.position.set(0, 0, -1);
             sunLight.castShadow = true;
-            sunLight.shadow.mapSize.width = 2048; // High res shadows for S24
+            sunLight.shadow.mapSize.width = 2048;
             sunLight.shadow.mapSize.height = 2048;
             sunLight.shadow.camera.near = 0.5;
             sunLight.shadow.camera.far = 15;
@@ -422,7 +402,6 @@
             scene.add(sunLight);
             scene.add(sunLight.target);
 
-            // Desk Lamp SpotLight
             const spotLight = new THREE.SpotLight(0xffddaa, 15, 3, Math.PI / 4, 0.6, 1.5);
             spotLight.position.set(0.8, 1.3, -1.9);
             spotLight.target.position.set(0.8, 0.8, -1.9);
@@ -431,8 +410,6 @@
             scene.add(spotLight);
             scene.add(spotLight.target);
 
-            // Fake Volumetric Light Beam from Window
-            const beamGeo = new THREE.PlaneGeometry(2, 4);
             const beamCanvas = document.createElement('canvas');
             beamCanvas.width = 256; beamCanvas.height = 512;
             const bCtx = beamCanvas.getContext('2d');
@@ -441,9 +418,10 @@
             grad.addColorStop(1, 'rgba(255, 240, 210, 0.0)');
             bCtx.fillStyle = grad;
             bCtx.fillRect(0, 0, 256, 512);
-
-            const beamMat = new THREE.MeshBasicMaterial({map: new THREE.CanvasTexture(beamCanvas), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending});
-            const beam = new THREE.Mesh(beamGeo, beamMat);
+            const beam = new THREE.Mesh(
+                new THREE.PlaneGeometry(2, 4), 
+                new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(beamCanvas), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })
+            );
             beam.position.set(2, 1.5, 0);
             beam.rotation.y = -Math.PI / 3;
             beam.rotation.z = -0.2;
@@ -460,7 +438,7 @@
         function animate() {
             requestAnimationFrame(animate);
             if (isVRActive) {
-                controls.update();
+                updateCameraFromGyro();
                 const halfW = window.innerWidth / 2;
                 const fullH = window.innerHeight;
 
@@ -479,33 +457,55 @@
             }
         }
 
-        // --- UI & PERMISSIONS ---
+        // --- UI & PERMISSIONS (BULLETPROOF) ---
         const startBtn = document.getElementById('start-btn');
         const uiLayer = document.getElementById('ui-layer');
         const statusText = document.getElementById('status-text');
 
         startBtn.addEventListener('click', async () => {
-            statusText.innerText = "Requesting Sensors...";
-            if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            debug('Button clicked!');
+            statusText.innerText = "Starting VR...";
+            
+            try {
+                // 1. Setup gyroscope
+                await setupGyroscope();
+                debug('Gyroscope active!');
+                
+                // 2. Activate VR mode
+                isVRActive = true;
+                
+                // 3. Hide UI
+                uiLayer.classList.add('hidden');
+                
+                // 4. Try fullscreen
                 try {
-                    const perm = await DeviceOrientationEvent.requestPermission();
-                    if (perm === 'granted') enterVR();
-                    else {statusText.innerText = "Permission Denied.";}
-                } catch (e) {statusText.innerText = "Error.";}
-            } else {
-                enterVR();
+                    if (document.documentElement.requestFullscreen) {
+                        await document.documentElement.requestFullscreen();
+                    }
+                } catch (e) {
+                    debug('Fullscreen blocked, continuing anyway...');
+                }
+                
+                // 5. Try landscape lock
+                try {
+                    if (screen.orientation && screen.orientation.lock) {
+                        await screen.orientation.lock('landscape');
+                    }
+                } catch (e) {
+                    debug('Orientation lock blocked, continuing anyway...');
+                }
+                
+                statusText.innerText = "VR Active! Put phone in headset.";
+                debug('VR Mode Active!');
+                
+            } catch (error) {
+                debug('ERROR: ' + error.message);
+                statusText.innerText = "Error: " + error.message;
+                statusText.style.color = "#ff4444";
             }
         });
-
-        function enterVR() {
-            isVRActive = true;
-            uiLayer.classList.add('hidden');
-            if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => { });
-            if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => { });
-        }
 
         init();
     </script>
 </body>
-
 </html>
